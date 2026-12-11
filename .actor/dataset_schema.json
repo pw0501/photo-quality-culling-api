@@ -1,0 +1,83 @@
+{
+    "actorSpecification": 1,
+    "fields": {},
+    "views": {
+        "overview": {
+            "title": "Photo Quality Overview",
+            "transformation": {
+                "fields": [
+                    "url",
+                    "status",
+                    "verdict",
+                    "overallScore",
+                    "sharpnessScore",
+                    "isBlurry",
+                    "exposureStatus",
+                    "width",
+                    "height",
+                    "issues",
+                    "duplicateGroupId",
+                    "isBestInGroup",
+                    "error"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "url": {
+                        "label": "Image URL",
+                        "format": "link"
+                    },
+                    "status": {
+                        "label": "Status",
+                        "format": "text"
+                    },
+                    "verdict": {
+                        "label": "Verdict",
+                        "format": "text"
+                    },
+                    "overallScore": {
+                        "label": "Score (0-100)",
+                        "format": "number"
+                    },
+                    "sharpnessScore": {
+                        "label": "Sharpness",
+                        "format": "number"
+                    },
+                    "isBlurry": {
+                        "label": "Blurry?",
+                        "format": "boolean"
+                    },
+                    "exposureStatus": {
+                        "label": "Exposure",
+                        "format": "text"
+                    },
+                    "width": {
+                        "label": "Width",
+                        "format": "number"
+                    },
+                    "height": {
+                        "label": "Height",
+                        "format": "number"
+                    },
+                    "issues": {
+                        "label": "Issues",
+                        "format": "array"
+                    },
+                    "duplicateGroupId": {
+                        "label": "Dup Group",
+                        "format": "text"
+                    },
+                    "isBestInGroup": {
+                        "label": "Best in Group",
+                        "format": "boolean"
+                    },
+                    "error": {
+                        "label": "Error",
+                        "format": "text"
+                    }
+                }
+            }
+        }
+    }
+}
