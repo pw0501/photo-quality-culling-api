@@ -1,0 +1,92 @@
+{
+    "title": "Photo Quality & Culling API Input",
+    "description": "Provide image URLs to audit for sharpness/blur, exposure, dominant colors, white background compliance, and near-duplicate burst culling. Use \"example\" to run built-in test images.",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "imageUrls": {
+            "title": "Image URLs",
+            "type": "array",
+            "description": "List of public HTTP/HTTPS image URLs (JPEG, PNG, WebP, TIFF, BMP) to analyze. Include \"example\" (or leave empty) to run built-in sample photos.",
+            "editor": "stringList",
+            "prefill": [
+                "example"
+            ],
+            "default": [
+                "example"
+            ]
+        },
+        "mode": {
+            "title": "Audit Preset Mode",
+            "type": "string",
+            "description": "Choose thresholds tailored to your workflow: 'general' for photography culling, 'ecommerce' for marketplace product photo QA (adds pure-white background & 1000px resolution checks), or 'strict' for high-bar editorial/print quality.",
+            "enum": [
+                "general",
+                "ecommerce",
+                "strict"
+            ],
+            "enumTitles": [
+                "General Photography Culling",
+                "E-Commerce Product QA (White BG + High Res)",
+                "Strict Editorial / Print Quality"
+            ],
+            "default": "general"
+        },
+        "minWidth": {
+            "title": "Minimum Width (px)",
+            "type": "integer",
+            "description": "Minimum acceptable image width in pixels. Set to 0 to use preset default (0 for general, 1000 for ecommerce, 1920 for strict).",
+            "minimum": 0,
+            "default": 0
+        },
+        "minHeight": {
+            "title": "Minimum Height (px)",
+            "type": "integer",
+            "description": "Minimum acceptable image height in pixels. Set to 0 to use preset default.",
+            "minimum": 0,
+            "default": 0
+        },
+        "detectDuplicates": {
+            "title": "Detect Near-Duplicate Bursts",
+            "type": "boolean",
+            "description": "Compute 64-bit perceptual hashes (dHash) across the batch to group near-duplicate shots and automatically mark the sharpest/highest-scoring photo as best in group.",
+            "default": true
+        },
+        "duplicateThreshold": {
+            "title": "Duplicate Similarity Threshold (Hamming Distance)",
+            "type": "integer",
+            "description": "Maximum bit difference (0–64) between perceptual hashes to consider two images near-duplicates. Lower = stricter (default 8).",
+            "minimum": 0,
+            "maximum": 32,
+            "default": 8
+        },
+        "extractColors": {
+            "title": "Extract Dominant Color Palette",
+            "type": "boolean",
+            "description": "Extract top 5 dominant hex colors with percentages and estimate color temperature (warm/neutral/cool).",
+            "default": true
+        },
+        "maxConcurrency": {
+            "title": "Max Concurrent Downloads",
+            "type": "integer",
+            "description": "Number of images to download and analyze concurrently (1–20).",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 8
+        },
+        "requestTimeoutSecs": {
+            "title": "Download Timeout (seconds)",
+            "type": "integer",
+            "description": "Maximum seconds to wait when fetching each image URL.",
+            "minimum": 5,
+            "maximum": 120,
+            "default": 30
+        },
+        "includeFailedItems": {
+            "title": "Include Failed URLs in Dataset",
+            "type": "boolean",
+            "description": "Include rows with status='error' when an image URL cannot be downloaded or decoded. Failed items are never charged.",
+            "default": true
+        }
+    }
+}
