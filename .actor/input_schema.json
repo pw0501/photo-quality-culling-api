@@ -1,6 +1,6 @@
 {
-    "title": "Photo Quality & Culling API Input",
-    "description": "Upload local photos (or a .zip photoshoot archive) directly, or paste public image URLs to audit sharpness/blur, exposure, EXIF, dominant colors, white-background compliance, and near-duplicate bursts.",
+    "title": "Photo quality and product shortlist",
+    "description": "Choose an image source. For per-variant recommendations, supply product rows and select E-Commerce mode.",
     "type": "object",
     "schemaVersion": 1,
     "properties": {
@@ -13,7 +13,7 @@
         "imageUrls": {
             "title": "Image URLs (Optional / For API & Workflows)",
             "type": "array",
-            "description": "Optional list of public HTTP/HTTPS image URLs or .zip archive URLs. Leave as \"example\" (with no uploaded files) to try built-in sample photos.",
+            "description": "HTTP(S) image or ZIP URLs. The example runs only when no real sources are supplied and incurs no image events.",
             "editor": "stringList",
             "prefill": [
                 "example"
@@ -22,7 +22,7 @@
         "mode": {
             "title": "Audit Preset Mode",
             "type": "string",
-            "description": "Choose thresholds tailored to your workflow: 'general' for photography culling, 'ecommerce' for marketplace product photo QA (adds pure-white background & 1000px resolution checks), or 'strict' for high-bar editorial/print quality.",
+            "description": "General photography, e-commerce near-white border precheck, or strict editorial review.",
             "enum": [
                 "general",
                 "ecommerce",
@@ -70,7 +70,7 @@
         "detectDuplicates": {
             "title": "Detect Near-Duplicate Bursts",
             "type": "boolean",
-            "description": "Compute 64-bit perceptual hashes (dHash) across the batch to group near-duplicate shots and automatically mark the sharpest/highest-scoring photo as best in group.",
+            "description": "Compare grayscale hashes and colors within each SKU and variant, then flag close matches for review.",
             "default": true
         },
         "duplicateThreshold": {
@@ -90,10 +90,10 @@
         "maxConcurrency": {
             "title": "Max Concurrent Downloads",
             "type": "integer",
-            "description": "Number of images to download and analyze concurrently (1–20).",
+            "description": "Maximum simultaneous source downloads (1–20). Use 1 for large ZIPs.",
             "minimum": 1,
             "maximum": 20,
-            "default": 8
+            "default": 4
         },
         "requestTimeoutSecs": {
             "title": "Download Timeout (seconds)",
@@ -108,6 +108,44 @@
             "type": "boolean",
             "description": "Include rows with status='error' when an image URL cannot be downloaded or decoded. Failed items are never charged.",
             "default": true
+        },
+        "products": {
+            "title": "Product groups",
+            "type": "array",
+            "editor": "json",
+            "description": "Array of objects with sku, optional variantId, and imageUrls (array) or imageUrl (single). Only include candidate main photos."
+        },
+        "productCsv": {
+            "title": "Paste CSV or Excel rows",
+            "type": "string",
+            "editor": "textarea",
+            "description": "Paste comma- or tab-separated rows with headers sku,variantId,imageUrl. One image per row. variantId is optional."
+        },
+        "datasetId": {
+            "title": "Source product dataset ID",
+            "type": "string",
+            "editor": "textfield",
+            "description": "An accessible Apify dataset with sku, optional variantId and imageUrls or imageUrl fields."
+        },
+        "generateReport": {
+            "type": "boolean",
+            "title": "Generate visual report",
+            "description": "Disable for JSON-only batch workflows. Reports include up to 120 previews.",
+            "default": true
+        },
+        "includeGps": {
+            "type": "boolean",
+            "title": "Include GPS coordinates",
+            "description": "Opt in to extract precise location metadata in the dataset.",
+            "default": false
+        },
+        "minSharpness": {
+            "title": "Minimum sharpness",
+            "type": "integer",
+            "description": "0 uses the mode default. A positive value overrides the blur threshold.",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 0
         }
     }
 }

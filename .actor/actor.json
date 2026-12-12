@@ -1,9 +1,9 @@
 {
     "actorSpecification": 1,
     "name": "photo-quality-culling-api",
-    "title": "Photo Quality, Blur & Exposure Analyzer (Bulk Image Audit & Culling API)",
-    "description": "Analyze images in bulk for blur/sharpness, exposure, highlight/shadow clipping, noise, dominant colors, white-background e-commerce compliance, and near-duplicate burst culling. Ready for photography workflows, e-commerce QA, and AI agents (MCP).",
-    "version": "1.0",
+    "title": "Product Image QA & Best Photo Picker by SKU",
+    "description": "Rank product photos by SKU and variant. Flag blur, exposure issues and near duplicates. Get a shortlist, manual review queue and optional visual report from URLs, ZIPs or product datasets.",
+    "version": "1.1",
     "meta": {
         "templateId": "python-start"
     },
@@ -12,5 +12,6 @@
         "dataset": "./dataset_schema.json"
     },
     "dockerfile": "../Dockerfile",
-    "readme": "../README.md"
+    "readme": "../README.md",
+    "output": "./output_schema.json"
 }

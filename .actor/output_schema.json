@@ -1,0 +1,18 @@
+{
+    "actorOutputSchemaVersion": 1,
+    "title": "Photo audit results",
+    "properties": {
+        "images": {
+            "title": "Image decisions",
+            "template": "{{links.apiDefaultDatasetUrl}}/items"
+        },
+        "summary": {
+            "title": "Product shortlist and run summary",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/SUMMARY"
+        },
+        "report": {
+            "title": "Visual report (when enabled)",
+            "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/REPORT.html"
+        }
+    }
+}

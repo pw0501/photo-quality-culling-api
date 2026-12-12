@@ -6,6 +6,10 @@
             "title": "Photo Quality Studio Overview",
             "transformation": {
                 "fields": [
+                    "sku",
+                    "variantId",
+                    "productRank",
+                    "sourceType",
                     "url",
                     "status",
                     "verdict",
@@ -28,8 +32,8 @@
                 "component": "table",
                 "properties": {
                     "url": {
-                        "label": "Image URL",
-                        "format": "link"
+                        "label": "URL or filename",
+                        "format": "text"
                     },
                     "status": {
                         "label": "Status",
@@ -89,6 +93,22 @@
                     },
                     "error": {
                         "label": "Error",
+                        "format": "text"
+                    },
+                    "sku": {
+                        "label": "SKU",
+                        "format": "text"
+                    },
+                    "variantId": {
+                        "label": "Variant",
+                        "format": "text"
+                    },
+                    "productRank": {
+                        "label": "Rank",
+                        "format": "number"
+                    },
+                    "sourceType": {
+                        "label": "Source",
                         "format": "text"
                     }
                 }
