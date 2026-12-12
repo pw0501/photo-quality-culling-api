@@ -1,117 +1,95 @@
-# Photo Quality, Blur, EXIF & Exposure Analyzer (Bulk Image Audit & Culling API)
+# Product Image QA & Best Photo Picker by SKU
 
-Audit and cull hundreds of photos automatically in seconds — with **zero external AI API latency**.
+Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-Detect **blurry / out-of-focus shots**, **overexposed & underexposed photos**, **sensor noise**, **dominant hex color palettes**, **camera EXIF & GPS metadata**, **e-commerce pure-white background compliance**, and **near-duplicate burst clusters** — plus get an interactive **`REPORT.html` visual dashboard** and ready-to-use `keepUrls` / `rejectUrls` lists for **n8n, Make, Zapier, Python, and AI Agents (Apify MCP)**.
+## Try it
 
----
+Leave `imageUrls` set to `["example"]` to run four synthetic photos. Open **Image decisions** for per-photo scores or **Visual report** for previews. The sample incurs no image analysis events. The Actor ignores the example marker when you supply real images. Empty API input fails with a message.
 
-## Key Capabilities
-
-| Feature | What You Get |
-| :--- | :--- |
-| **Blur & Sharpness Detection** | Resolution-normalized `sharpnessScore` (`0–100`), `isBlurry`, Laplacian variance & Tenengrad gradient |
-| **Exposure & Dynamic Range** | `exposureScore`, `exposureStatus` (`well_exposed` / `overexposed` / `underexposed` / `low_contrast`), highlight & shadow clipping % |
-| **Near-Duplicate Burst Culling** | 64-bit `dHash` clustering (`duplicateGroupId`) that automatically picks the sharpest shot (`isBestInGroup: true`) |
-| **Camera EXIF & GPS** | `cameraMake`, `cameraModel`, `lensModel`, `iso`, `fNumber`, `shutterSpeed`, `focalLengthMm`, `dateTaken`, `hasGps`, `gpsLatitude`, `gpsLongitude` |
-| **E-Commerce Marketplace QA** | Pure-white border check (`whiteBackgroundPct`, `isWhiteBackground`) + `1000×1000` minimum resolution enforcement |
-| **Color Palette & Temperature** | Top 5 dominant hex colors with percentages, colorfulness score, and `warm` / `neutral` / `cool` tone |
-| **Direct Upload or URLs** | Upload local photos or a `.zip` photoshoot archive directly in the UI, or pass HTTP/HTTPS image URLs via API/MCP |
-| **Interactive Visual Report** | Self-contained **`REPORT.html`** with preview thumbnails, 6 sub-score bars, actionable recommendations & live **EN / 繁中 / 简中 / 日本語** language switcher |
-| **Workflow-Ready Summary** | `SUMMARY` JSON with pre-sorted `keepUrls`, `reviewUrls`, `rejectUrls`, and `bestInDuplicateGroupUrls` |
-
----
-
-## 30-Second Quickstart
-
-- **Upload your own photos**: Click **Upload Photos or ZIP Archive** in the Input tab to upload JPEGs/PNGs/WebPs (or a `.zip` folder of an entire shoot) and click **Start**.
-- **Or try built-in samples**: Leave `imageUrls` as `["example"]` and click **Start** to audit 4 sample photos in **~4 seconds**.
-
-You will get:
-1. **Dataset**: One structured JSON/CSV row per image (6 sub-scores + EXIF + recommendations).
-2. **Key-Value Store → `REPORT.html`**: Interactive visual quality report with thumbnails & 4-language toggle.
-3. **Key-Value Store → `SUMMARY`**: Batch KPIs + ready-to-use `keepUrls` / `rejectUrls` arrays.
-
----
-
-## Example Input
+For a catalog, choose **E-Commerce** and send candidate main images grouped by SKU and variant. Replace the example URLs with accessible photos you have permission to process.
 
 ```json
 {
-  "imageUrls": [
-    "https://example.com/shoot/img_001.jpg",
-    "https://example.com/shoot/img_002.jpg",
-    "https://example.com/shoot/img_003.jpg"
+  "mode": "ecommerce",
+  "products": [
+    {
+      "sku": "BAG-10",
+      "variantId": "blue",
+      "imageUrls": ["https://example.com/blue-front.jpg", "https://example.com/blue-detail.jpg"]
+    },
+    {
+      "sku": "BAG-10",
+      "variantId": "red",
+      "imageUrl": "https://example.com/red-front.jpg"
+    }
   ],
-  "mode": "general",
-  "detectDuplicates": true,
-  "extractColors": true,
-  "maxConcurrency": 8
+  "generateReport": false
 }
 ```
 
-### Audit Modes
+### Read the shortlist
 
-| Mode | Blur Threshold | Default Min Resolution | White Background Check |
-| :--- | :--- | :--- | :--- |
-| `general` | `sharpnessScore < 35` | None (customizable) | Reported only |
-| `ecommerce` | `sharpnessScore < 42` | `1000 × 1000 px` | Enforced (`>= 85%` border white) |
-| `strict` | `sharpnessScore < 48` | `1920 × 1080 px` | Reported only |
-
----
-
-## Example Output (Dataset Item)
+Read `SUMMARY.products` in the run's default key-value store. A possible result for the first group is shown below.
 
 ```json
 {
-  "url": "example://sharp-well-exposed.jpg",
-  "status": "ok",
-  "verdict": "keep",
-  "overallScore": 95.6,
-  "issues": [],
-  "width": 1200,
-  "height": 800,
-  "megapixels": 0.96,
-  "aspectRatio": 1.5,
-  "orientation": "landscape",
-  "format": "JPEG",
-  "sharpnessScore": 91.5,
-  "isBlurry": false,
-  "exposureScore": 100.0,
-  "exposureStatus": "well_exposed",
-  "noiseLevel": 4.8,
-  "colorTemperature": "neutral",
-  "dominantColors": [
-    { "hex": "#4E6884", "percentage": 31.4 },
-    { "hex": "#28364E", "percentage": 24.8 }
-  ],
-  "whiteBackgroundPct": 0.0,
-  "isWhiteBackground": false,
-  "perceptualHash": "9a3c4d6e7120b8f1",
-  "duplicateGroupId": "dup-001",
-  "isBestInGroup": true,
-  "cameraMake": "Sony",
-  "cameraModel": "ILCE-7M4",
-  "lensModel": "FE 35mm F1.4 GM",
-  "iso": 100,
-  "fNumber": 2.8,
-  "shutterSpeed": "1/500s",
-  "focalLengthMm": 35.0,
-  "dateTaken": "2026:10:15 14:22:08",
-  "hasGps": false,
-  "error": null
+  "sku": "BAG-10",
+  "variantId": "blue",
+  "suggestedMainUrl": "https://example.com/blue-front.jpg",
+  "backupUrls": ["https://example.com/blue-detail.jpg"],
+  "reviewReasons": [],
+  "needsReview": false
 }
 ```
 
----
+Only **keep** photos qualify. Higher overall score wins, then sharpness, then input order. `productRank` starts at 1. With no eligible photo the recommendation is null and `needsReview` is true. `reviewReasons` lists issues across the group. Inspect the Dataset for individual decisions. Use the correct variant assignments upstream. The Actor cannot infer a color label, distinguish a front view from a detail view or verify that a photo shows the right product.
 
-## Use Cases & Integrations
+**Check `SUMMARY.partial` before automating anything.** A partial run covers only processed photos. Check `stopReason`, `unprocessedSourceCount` and `skippedArchiveImageCount`. `totalRequested` counts known image rows plus unopened sources, each counted once. A ZIP that has not been opened may contain multiple images. Keep your original files and review recommendations before making changes.
 
-- **Photographers & Studios**: Cull 500+ burst shots down to the sharpest, best-exposed keepers automatically.
-- **E-Commerce & Marketplaces (Amazon / Shopify)**: Validate supplier photos for resolution, crispness, lighting, and white background compliance before upload.
-- **n8n / Make / Zapier**: Read `SUMMARY.keepUrls` directly to forward only passing images to your CMS, Slack, or Google Drive.
-- **AI Agents (Apify MCP)**: Let Claude, Cursor, or custom AI agents inspect scraped or AI-generated images and reject blurry or low-quality visuals automatically.
+## Connect your data
 
-### Fair Pay-Per-Event Pricing
+| Input | Format |
+| --- | --- |
+| `products` | JSON array with `sku`, optional `variantId`, and either `imageUrls` (array) or `imageUrl` (string) |
+| `productCsv` | Paste CSV or tab-separated Excel cells including headers `sku,variantId,imageUrl`. Use one URL per line. Export spreadsheets to CSV before use. |
+| `datasetId` | ID of an accessible Apify dataset with the same fields as products. The run needs read access. |
+| `imageUrls` | Direct HTTP(S) image or ZIP URLs for general audits. These share an ungrouped comparison pool. |
+| `uploadedFiles` | Local JPEG, PNG, WebP, TIFF, BMP or ZIP via Apify's file picker |
 
-You are only charged for successfully analyzed images (`image-analyzed`). Broken links or unreadable files are **never charged**.
+Inputs are combined. Avoid sending the same image through multiple inputs. Each successfully analyzed occurrence counts separately. ZIPs belong in uploads or plain URLs. File labels and archive paths go to `SUMMARY.fileResults`. Only directly supplied image URLs appear in `keepUrls`, `reviewUrls`, `rejectUrls` and `bestInDuplicateGroupUrls`.
+
+### n8n example
+
+1. Read product rows from a spreadsheet or product feed. In a **Code** node, use **Run Once for All Items** with the mapping below. Each input item should already have its own candidate URLs.
+2. Pass the resulting JSON to **Run Actor** and wait for completion. From the run's default key-value store, read the record named `SUMMARY`.
+3. Use an **IF** node to send partial runs for review. Otherwise split `products` into items. Write `sku`, `variantId`, `suggestedMainUrl` and `needsReview` to a review sheet. Preserve existing published images.
+
+```js
+const products = $input.all().map(({ json }) => ({
+  sku: json.sku,
+  variantId: json.variantId,
+  imageUrls: json.imageUrls ?? [json.imageUrl]
+}))
+return [{ json: { products, mode: 'ecommerce', generateReport: false } }]
+```
+
+## Interpret the checks
+
+| Mode | Default blur threshold | Default minimum width × height |
+| --- | --- | --- |
+| general (default) | 36 | none |
+| ecommerce | 42 | 1000 × 1000 |
+| strict | 48 | 1920 × 1080 |
+
+Set positive `minSharpness`, `minWidth` or `minHeight` to override the defaults. Sharpness, exposure, noise, composition and color are heuristics. The ecommerce preset checks the outer 5% of the image. At least 85% of those pixels must have each RGB channel at 240 or above. This is a near-white border precheck. It does not measure product fill or guarantee marketplace approval. For a near-white border, exposure uses non-white pixels. Very light subjects can be ambiguous. Check `exposureScope` and the original image. The histogram covers the full frame.
+
+Near duplicates use a 64-bit grayscale dHash plus color checks within each SKU and variant. `duplicateThreshold` defaults to 8. Zero requires identical hashes, which may still describe different images. Use `detectDuplicates: false` to disable grouping.
+
+The optional report includes up to 120 preview images, color analysis, editing suggestions and English, Traditional Chinese, Simplified Chinese and Japanese controls. Set `generateReport: false` to skip thumbnails and HTML. The report link is only available for runs that generate it. GPS extraction is off unless `includeGps` is true. Treat output URLs, previews and EXIF as private.
+
+## Limits and billing
+
+- Up to 1,000 source URLs and 1,000 processed image rows per run. Each download is limited to 200 MiB, each image to 50 MiB and each archive to 500 supported images totaling at most 512 MiB expanded. Use `maxConcurrency: 1` for large files.
+- With pay-per-event pricing, `image-analyzed` applies to successfully analyzed photos, including rejected photos and duplicates. Failed downloads, unreadable files and the built-in demo incur no image events. A separate start fee may apply. Check the Pricing tab before running.
+- Before publishing, configure `image-analyzed` and disable automatic `apify-default-dataset-item` billing. The Actor stops on conflicting paid row pricing. Validate the default build, sample output, spending limit and event receipts in Apify Console.
+- For local testing use Python 3.12. Run `python -m pip install -r requirements.txt pytest`, then `python -m pytest -q`. To smoke-test the Actor, save `{"imageUrls":["example"]}` to `storage/key_value_stores/default/INPUT.json` and run `python -m src`.
