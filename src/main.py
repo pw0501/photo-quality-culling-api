@@ -101,6 +101,10 @@ async def main() -> None:
         if mode not in {'general', 'ecommerce', 'strict'}:
             mode = 'general'
 
+        report_language = str(actor_input.get('reportLanguage', 'en'))
+        if report_language not in {'en', 'zh-TW', 'zh-CN', 'ja'}:
+            report_language = 'en'
+
         config = AuditConfig(
             mode=mode,
             min_width=int(actor_input.get('minWidth', 0) or 0),
@@ -226,7 +230,12 @@ async def main() -> None:
         }
         await Actor.set_value('SUMMARY', summary)
 
-        report_html = build_html_report(published_items, summary, thumbnails=thumbnails)
+        report_html = build_html_report(
+            published_items,
+            summary,
+            thumbnails=thumbnails,
+            default_lang=report_language,
+        )
         await Actor.set_value('REPORT.html', report_html, content_type='text/html; charset=utf-8')
         Actor.log.info(
             'Audit complete: analyzed=%d, keep=%d, review=%d, reject=%d. Visual report saved to "REPORT.html".',

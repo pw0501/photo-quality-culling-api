@@ -32,6 +32,24 @@
             ],
             "default": "general"
         },
+        "reportLanguage": {
+            "title": "Default Report Language (REPORT.html)",
+            "type": "string",
+            "description": "Default language for the visual HTML audit report. Users can also switch languages live inside REPORT.html at any time.",
+            "enum": [
+                "en",
+                "zh-TW",
+                "zh-CN",
+                "ja"
+            ],
+            "enumTitles": [
+                "English",
+                "繁體中文 (Traditional Chinese)",
+                "简体中文 (Simplified Chinese)",
+                "日本語 (Japanese)"
+            ],
+            "default": "en"
+        },
         "minWidth": {
             "title": "Minimum Width (px)",
             "type": "integer",
