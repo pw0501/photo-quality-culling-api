@@ -1,9 +1,10 @@
-"""Generate a studio-grade, interactive, multi-language HTML visual audit report."""
+"""Generate a studio-grade, interactive, multi-language HTML visual audit report with color wheel."""
 
 from __future__ import annotations
 
 import html
 import json
+import math
 from typing import Any
 
 
@@ -40,6 +41,77 @@ def _score_bar(key: str, label: str, val: float | None) -> str:
         f'<div class="subbar-track"><div class="subbar-fill" style="width:{pct}%;background:{color}"></div></div>'
         f'</div>'
     )
+
+
+def _polar_xy(hue_deg: float, sat_pct: float, cx: float = 50.0, cy: float = 50.0, max_r: float = 38.0) -> tuple[float, float]:
+    """Convert (hue 0=top clockwise, sat 0-100) to SVG (x, y) on a 100x100 wheel."""
+    rad = math.radians(hue_deg - 90.0)
+    r = max(6.0, min(max_r, (sat_pct / 100.0) * max_r))
+    return round(cx + r * math.cos(rad), 1), round(cy + r * math.sin(rad), 1)
+
+
+def _render_color_wheel_panel(item: dict[str, Any], card_idx: int) -> str:
+    """Render a compact Color Wheel + multi-line Overall/Subject/Background color breakdown."""
+    overall = item.get('overallColor')
+    subject = item.get('subjectColor')
+    bg = item.get('backgroundColor')
+    wheel = item.get('colorWheel')
+    if not overall or not wheel:
+        return ''
+
+    cur_x, cur_y = _polar_xy(float(wheel.get('currentHue', 0.0)), float(wheel.get('currentSaturation', 35.0)))
+    tgt_x, tgt_y = _polar_xy(float(wheel.get('gradingTargetHue', 180.0)), 78.0)
+    tgt_hex = html.escape(str(wheel.get('gradingTargetHex', '#38BDF8')))
+
+    def _color_row(i18n_key: str, default_label: str, cdict: dict[str, Any] | None) -> str:
+        if not cdict:
+            return ''
+        hx = html.escape(str(cdict.get('hex', '#808080')))
+        cname = html.escape(str(cdict.get('name', 'gray')))
+        return (
+            f'<div class="c-row">'
+            f'<span class="c-label" data-i18n="{i18n_key}">{default_label}</span>'
+            f'<span class="c-val">'
+            f'<span class="c-dot" style="background:{hx}"></span>'
+            f'<span class="c-name" data-cname="{cname}">{cname}</span>'
+            f'<code>{hx}</code>'
+            f'</span>'
+            f'</div>'
+        )
+
+    swatches = ''.join(
+        f'<span class="swatch" style="background:{html.escape(c["hex"])}" title="{html.escape(c["hex"])} ({c["percentage"]}%)"></span>'
+        for c in (item.get('dominantColors') or [])
+    )
+
+    return f"""
+    <div class="color-panel">
+      <div class="wheel-box">
+        <div class="wheel-ring" title="Color Wheel: Solid dot = current color bias, Dashed ring = suggested grading direction">
+          <svg viewBox="0 0 100 100" class="wheel-svg">
+            <circle cx="50" cy="50" r="18" fill="#0b1222" opacity="0.72" />
+            <line x1="{cur_x}" y1="{cur_y}" x2="{tgt_x}" y2="{tgt_y}" stroke="#f8fafc" stroke-width="1.8" stroke-dasharray="3,2.5" opacity="0.9" />
+            <circle cx="{cur_x}" cy="{cur_y}" r="5.2" fill="{html.escape(str(subject.get('hex', overall.get('hex', '#fff')) if subject else overall.get('hex', '#fff')))}" stroke="#ffffff" stroke-width="2" />
+            <circle cx="{tgt_x}" cy="{tgt_y}" r="5.8" fill="{tgt_hex}" stroke="#f8fafc" stroke-width="1.8" stroke-dasharray="2.5,1.5" />
+          </svg>
+        </div>
+        <div class="wheel-legend">
+          <span><i class="leg-cur"></i><span data-i18n="wheelCur">Current</span></span>
+          <span><i class="leg-tgt" style="border-color:{tgt_hex}"></i><span data-i18n="wheelTgt">Target</span></span>
+        </div>
+      </div>
+      <div class="color-lines">
+        {_color_row('colOverall', 'Overall', overall)}
+        {_color_row('colSubject', 'Subject', subject)}
+        {_color_row('colBackground', 'Background', bg)}
+        <div class="c-row">
+          <span class="c-label" data-i18n="colPalette">Palette</span>
+          <span class="swatches">{swatches}</span>
+        </div>
+        <div class="grading-tip" data-grading-idx="{card_idx}"></div>
+      </div>
+    </div>
+    """
 
 
 def build_html_report(
@@ -114,11 +186,6 @@ def build_html_report(
             else:
                 dup_badge = f'<span class="dup-copy" data-dup-copy="{gid}">Duplicate ({gid})</span>'
 
-        swatches = ''.join(
-            f'<span class="swatch" style="background:{html.escape(c["hex"])}" title="{html.escape(c["hex"])} ({c["percentage"]}%)"></span>'
-            for c in (item.get('dominantColors') or [])
-        )
-
         issues_list = [str(iss) for iss in (item.get('issues') or [])]
         issues_html = ''.join(
             f'<span class="issue-tag" data-issue="{html.escape(iss)}">{html.escape(iss.replace("_", " "))}</span>'
@@ -158,6 +225,8 @@ def build_html_report(
             + _score_bar('scoreResolution', 'Resolution', res_score)
         )
 
+        color_panel_html = _render_color_wheel_panel(item, idx - 1)
+
         error_block = ''
         if item.get('error'):
             error_block = f'<div class="err-box">{html.escape(str(item["error"]))}</div>'
@@ -184,10 +253,8 @@ def build_html_report(
                   <span><strong data-i18n="specWhiteBg">White BG:</strong> {item.get("whiteBackgroundPct", "—")}%</span>
                   <span><strong data-i18n="specTone">Tone:</strong> <span data-tone="{html.escape(tone)}">{html.escape(tone or "—")}</span></span>
                 </div>
-                <div class="meta-row">
-                  <div class="swatches">{swatches}</div>
-                  <div class="exif">{exif_html}</div>
-                </div>
+                {color_panel_html}
+                <div class="exif-line">{exif_html}</div>
                 <div class="issues">{issues_html}</div>
                 {recs_html}
                 {error_block}
@@ -212,6 +279,8 @@ def build_html_report(
                 'whiteBackgroundPct': item.get('whiteBackgroundPct'),
                 'colorScore': color_score,
                 'colorTemperature': tone,
+                'subjectColor': item.get('subjectColor'),
+                'colorWheel': item.get('colorWheel'),
                 'duplicateGroupId': item.get('duplicateGroupId'),
                 'isBestInGroup': item.get('isBestInGroup'),
             }
@@ -242,7 +311,7 @@ def build_html_report(
       margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Microsoft JhengHei", "Hiragino Sans", Roboto, sans-serif;
       background: var(--bg); color: var(--text); padding: 28px 20px 72px;
     }}
-    .wrap {{ max-width: 1220px; margin: 0 auto; }}
+    .wrap {{ max-width: 1240px; margin: 0 auto; }}
     header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 22px; }}
     .brand h1 {{ margin: 0; font-size: 24px; letter-spacing: -0.02em; }}
     .brand p {{ margin: 4px 0 0; font-size: 13px; color: var(--muted); }}
@@ -263,14 +332,13 @@ def build_html_report(
     .filters button {{
       background: var(--surface); color: var(--text); border: 1px solid var(--border);
       padding: 7px 14px; border-radius: 9px; cursor: pointer; font-size: 13px; font-weight: 600;
-      transition: background 0.15s ease;
     }}
     .filters button.active {{ background: var(--accent); color: #052e16; border-color: var(--accent); }}
     .sort-select {{
       background: var(--surface); color: var(--text); border: 1px solid var(--border);
       padding: 7px 12px; border-radius: 9px; font-size: 13px; font-weight: 600;
     }}
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 18px; }}
+    .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px; }}
     .card {{
       background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
       overflow: hidden; display: flex; flex-direction: column;
@@ -300,7 +368,7 @@ def build_html_report(
     .badge-keep {{ background: rgba(6, 78, 59, 0.92); color: #34d399; }}
     .badge-review {{ background: rgba(69, 26, 3, 0.92); color: #fbbf24; }}
     .badge-reject {{ background: rgba(69, 10, 10, 0.92); color: #f87171; }}
-    .card-body {{ padding: 16px; display: flex; flex-direction: column; gap: 12px; flex: 1; }}
+    .card-body {{ padding: 16px; display: flex; flex-direction: column; gap: 11px; flex: 1; }}
     .card-head {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; }}
     .url-wrap {{ display: flex; align-items: center; gap: 6px; min-width: 0; }}
     .idx {{ color: var(--muted); font-size: 12px; font-weight: 700; }}
@@ -311,12 +379,36 @@ def build_html_report(
     .subbar-head {{ display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px; color: var(--muted); }}
     .subbar-track {{ height: 6px; background: #1e293b; border-radius: 999px; overflow: hidden; }}
     .subbar-fill {{ height: 100%; border-radius: 999px; }}
-    .specs {{ display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; color: var(--muted); }}
+    .specs {{ display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); }}
     .specs strong {{ color: #cbd5e1; }}
-    .meta-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }}
-    .swatches {{ display: flex; gap: 5px; }}
-    .swatch {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.22); display: inline-block; }}
-    .exif {{ font-size: 11px; color: var(--muted); }}
+    .color-panel {{
+      display: flex; gap: 12px; align-items: center; background: #0b1326;
+      border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
+    }}
+    .wheel-box {{ display: flex; flex-direction: column; align-items: center; gap: 5px; flex-shrink: 0; }}
+    .wheel-ring {{
+      width: 92px; height: 92px; border-radius: 50%; position: relative;
+      background: conic-gradient(from 0deg, #ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ec4899, #ef4444);
+      box-shadow: inset 0 0 18px rgba(0,0,0,0.45), 0 0 0 2px #1e293b;
+    }}
+    .wheel-svg {{ width: 100%; height: 100%; display: block; }}
+    .wheel-legend {{ display: flex; gap: 8px; font-size: 10px; color: var(--muted); }}
+    .wheel-legend span {{ display: inline-flex; align-items: center; gap: 3px; }}
+    .leg-cur {{ width: 7px; height: 7px; border-radius: 50%; background: #fff; display: inline-block; }}
+    .leg-tgt {{ width: 8px; height: 8px; border-radius: 50%; border: 1.5px dashed #38bdf8; display: inline-block; }}
+    .color-lines {{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }}
+    .c-row {{ display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; }}
+    .c-label {{ color: var(--muted); font-weight: 600; }}
+    .c-val {{ display: inline-flex; align-items: center; gap: 5px; color: #e2e8f0; }}
+    .c-dot {{ width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.28); display: inline-block; }}
+    .c-val code {{ font-size: 10px; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
+    .swatches {{ display: inline-flex; gap: 4px; }}
+    .swatch {{ width: 15px; height: 15px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22); display: inline-block; }}
+    .grading-tip {{
+      margin-top: 3px; padding-top: 5px; border-top: 1px dashed #1e293b;
+      font-size: 11px; line-height: 1.4; color: #7dd3fc;
+    }}
+    .exif-line {{ font-size: 11px; color: var(--muted); }}
     .issues {{ display: flex; gap: 6px; flex-wrap: wrap; }}
     .issue-tag {{ background: #3f1d2e; color: #fda4af; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; }}
     .ok-tag {{ background: #064e3b; color: #6ee7b7; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; }}
@@ -343,7 +435,7 @@ def build_html_report(
     <header>
       <div class="brand">
         <h1 data-i18n="title">Photo Quality &amp; Culling Audit Report</h1>
-        <p data-i18n="subtitle">Automated sharpness, exposure, noise, color, composition, resolution &amp; burst duplicate audit</p>
+        <p data-i18n="subtitle">Automated sharpness, exposure, noise, color wheel grading, composition, resolution &amp; burst duplicate audit</p>
       </div>
       <div class="header-controls">
         <div class="lang-bar" id="langBar" role="group" aria-label="Language">
@@ -391,7 +483,7 @@ def build_html_report(
     const I18N = {{
       'en': {{
         title: 'Photo Quality & Culling Audit Report',
-        subtitle: 'Automated sharpness, exposure, noise, color, composition, resolution & burst duplicate audit',
+        subtitle: 'Automated sharpness, exposure, noise, color wheel grading, composition, resolution & burst duplicate audit',
         modeLabel: 'MODE',
         kpiTotal: 'Total Images', kpiKeep: 'Keep', kpiReview: 'Review', kpiReject: 'Reject',
         kpiDup: 'Duplicate Bursts', kpiAvg: 'Avg Score',
@@ -401,10 +493,13 @@ def build_html_report(
         scoreSharpness: 'Sharpness', scoreExposure: 'Exposure', scoreNoise: 'Noise Clean',
         scoreColor: 'Color', scoreComposition: 'Composition', scoreResolution: 'Resolution',
         specRes: 'Res:', specExp: 'Exp:', specWhiteBg: 'White BG:', specTone: 'Tone:',
+        colOverall: 'Overall', colSubject: 'Subject', colBackground: 'Background', colPalette: 'Palette',
+        wheelCur: 'Current', wheelTgt: 'Target',
         noExif: 'No EXIF metadata', passedAll: '✓ Passed all checks', adviceTitle: 'Improvement Recommendations',
         verdicts: {{ keep: 'KEEP', review: 'REVIEW', reject: 'REJECT', error: 'ERROR' }},
         expMap: {{ well_exposed: 'well exposed', overexposed: 'overexposed', underexposed: 'underexposed', low_contrast: 'low contrast' }},
         toneMap: {{ warm: 'warm', neutral: 'neutral', cool: 'cool' }},
+        colors: {{ red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', cyan: 'Cyan', blue: 'Blue', purple: 'Purple', magenta: 'Magenta', white: 'White', gray: 'Gray', black: 'Black' }},
         issues: {{
           blurry: 'blurry', overexposed: 'overexposed', underexposed: 'underexposed', low_contrast: 'low contrast',
           high_noise: 'high noise', low_resolution: 'low resolution', non_white_background: 'non-white background',
@@ -412,6 +507,16 @@ def build_html_report(
         }},
         dupBest: (g) => `★ Best in ${{g}}`,
         dupCopy: (g) => `Duplicate (${{g}})`,
+        gradingTip: (it, cMap) => {{
+          const w = it.colorWheel;
+          if (!w) return '';
+          const tgt = cMap[w.gradingTargetName] || w.gradingTargetName;
+          const deg = Math.round(w.gradingTargetHue);
+          if (w.gradingStyle === 'cool_shadows_balance') return `Grading: Warm cast — shift shadows toward ${{tgt}} (${{deg}}°) to neutralize & add depth.`;
+          if (w.gradingStyle === 'warm_highlights_balance') return `Grading: Cool cast — warm highlights toward ${{tgt}} (${{deg}}°) for natural skin/product tone.`;
+          if (w.gradingStyle === 'boost_vibrance') return `Grading: Muted tones — boost vibrance slightly toward ${{tgt}} (${{deg}}°) to enrich color.`;
+          return `Grading: Push shadows/accents toward complementary ${{tgt}} (${{deg}}°) so the subject pops.`;
+        }},
         advice: (it) => {{
           if (it.status !== 'ok') return ['Verify the image URL is publicly accessible and points to a valid JPEG/PNG/WebP/TIFF file.'];
           const tips = [];
@@ -429,7 +534,7 @@ def build_html_report(
       }},
       'zh-TW': {{
         title: '相片質素與自動篩選審核報告',
-        subtitle: '自動檢測銳利度、曝光、噪點、色彩、構圖、解像度及連拍重複篩選',
+        subtitle: '自動檢測銳利度、曝光、噪點、色輪盤調色建議、構圖、解像度及連拍重複篩選',
         modeLabel: '模式',
         kpiTotal: '總圖片數', kpiKeep: '保留', kpiReview: '待覆核', kpiReject: '淘汰',
         kpiDup: '連拍重複組', kpiAvg: '平均分',
@@ -439,10 +544,13 @@ def build_html_report(
         scoreSharpness: '銳利度', scoreExposure: '曝光準確', scoreNoise: '噪點純淨',
         scoreColor: '色彩表現', scoreComposition: '構圖平衡', scoreResolution: '解像度',
         specRes: '解像度：', specExp: '曝光：', specWhiteBg: '白底率：', specTone: '色溫：',
+        colOverall: '整體顏色', colSubject: '主體顏色', colBackground: '背景顏色', colPalette: '主要色盤',
+        wheelCur: '現時偏向', wheelTgt: '建議調色',
         noExif: '無 EXIF 拍攝資訊', passedAll: '✓ 通過全部檢測', adviceTitle: '改善與篩選建議',
         verdicts: {{ keep: '保留', review: '待覆核', reject: '淘汰', error: '錯誤' }},
         expMap: {{ well_exposed: '曝光正常', overexposed: '過曝', underexposed: '欠曝', low_contrast: '低對比' }},
         toneMap: {{ warm: '偏暖', neutral: '自然', cool: '偏冷' }},
+        colors: {{ red: '紅色', orange: '橙色', yellow: '黃色', green: '綠色', cyan: '青色', blue: '藍色', purple: '紫色', magenta: '洋紅', white: '白色', gray: '中性灰', black: '深黑' }},
         issues: {{
           blurry: '模糊失焦', overexposed: '高光過曝', underexposed: '畫面過暗', low_contrast: '對比偏低',
           high_noise: '噪點偏高', low_resolution: '解像度不足', non_white_background: '非純白背景',
@@ -450,6 +558,16 @@ def build_html_report(
         }},
         dupBest: (g) => `★ 同組最佳 (${{g}})`,
         dupCopy: (g) => `重複連拍 (${{g}})`,
+        gradingTip: (it, cMap) => {{
+          const w = it.colorWheel;
+          if (!w) return '';
+          const tgt = cMap[w.gradingTargetName] || w.gradingTargetName;
+          const deg = Math.round(w.gradingTargetHue);
+          if (w.gradingStyle === 'cool_shadows_balance') return `調色建議：畫面偏暖，可將暗部微調向「${{tgt}} (${{deg}}°)」平衡色偏並增加層次。`;
+          if (w.gradingStyle === 'warm_highlights_balance') return `調色建議：畫面偏冷，可將高光微調向「${{tgt}} (${{deg}}°)」令膚色／主體更自然。`;
+          if (w.gradingStyle === 'boost_vibrance') return `調色建議：色彩偏淡，可適度提升「${{tgt}} (${{deg}}°)」方向鮮豔度增強質感。`;
+          return `調色建議：可將背景／陰影推向互補色「${{tgt}} (${{deg}}°)」方向，令主體更突出。`;
+        }},
         advice: (it) => {{
           if (it.status !== 'ok') return ['請檢查圖片連結是否公開可讀取，並確認為有效的 JPEG/PNG/WebP/TIFF 檔案。'];
           const tips = [];
@@ -467,7 +585,7 @@ def build_html_report(
       }},
       'zh-CN': {{
         title: '照片质量与自动筛片审核报告',
-        subtitle: '自动检测清晰度、曝光、噪点、色彩、构图、分辨率及连拍重复分组',
+        subtitle: '自动检测清晰度、曝光、噪点、色轮盘调色建议、构图、分辨率及连拍重复分组',
         modeLabel: '模式',
         kpiTotal: '总图片数', kpiKeep: '保留', kpiReview: '待复核', kpiReject: '淘汰',
         kpiDup: '连拍重复组', kpiAvg: '平均分',
@@ -477,10 +595,13 @@ def build_html_report(
         scoreSharpness: '清晰度', scoreExposure: '曝光准确', scoreNoise: '噪点纯净',
         scoreColor: '色彩表现', scoreComposition: '构图平衡', scoreResolution: '分辨率',
         specRes: '分辨率：', specExp: '曝光：', specWhiteBg: '白底率：', specTone: '色温：',
+        colOverall: '整体颜色', colSubject: '主体颜色', colBackground: '背景颜色', colPalette: '主要色盘',
+        wheelCur: '当前偏向', wheelTgt: '建议调色',
         noExif: '无 EXIF 拍摄信息', passedAll: '✓ 通过全部检测', adviceTitle: '优化与筛片建议',
         verdicts: {{ keep: '保留', review: '待复核', reject: '淘汰', error: '错误' }},
         expMap: {{ well_exposed: '曝光正常', overexposed: '过曝', underexposed: '欠曝', low_contrast: '低对比' }},
         toneMap: {{ warm: '偏暖', neutral: '自然', cool: '偏冷' }},
+        colors: {{ red: '红色', orange: '橙色', yellow: '黄色', green: '绿色', cyan: '青色', blue: '蓝色', purple: '紫色', magenta: '洋红', white: '白色', gray: '中性灰', black: '深黑' }},
         issues: {{
           blurry: '模糊失焦', overexposed: '高光过曝', underexposed: '画面过暗', low_contrast: '对比偏低',
           high_noise: '噪点偏高', low_resolution: '分辨率不足', non_white_background: '非纯白背景',
@@ -488,6 +609,16 @@ def build_html_report(
         }},
         dupBest: (g) => `★ 同组最佳 (${{g}})`,
         dupCopy: (g) => `重复连拍 (${{g}})`,
+        gradingTip: (it, cMap) => {{
+          const w = it.colorWheel;
+          if (!w) return '';
+          const tgt = cMap[w.gradingTargetName] || w.gradingTargetName;
+          const deg = Math.round(w.gradingTargetHue);
+          if (w.gradingStyle === 'cool_shadows_balance') return `调色建议：画面偏暖，可将暗部微调向「${{tgt}} (${{deg}}°)」平衡色偏并增加层次。`;
+          if (w.gradingStyle === 'warm_highlights_balance') return `调色建议：画面偏冷，可将高光微调向「${{tgt}} (${{deg}}°)」令肤色/主体更自然。`;
+          if (w.gradingStyle === 'boost_vibrance') return `调色建议：色彩偏淡，可适度提升「${{tgt}} (${{deg}}°)」方向鲜艳度增强质感。`;
+          return `调色建议：可将背景/阴影推向互补色「${{tgt}} (${{deg}}°)」方向，让主体更突出。`;
+        }},
         advice: (it) => {{
           if (it.status !== 'ok') return ['请检查图片链接是否公开可访问，并确认为有效的 JPEG/PNG/WebP/TIFF 文件。'];
           const tips = [];
@@ -505,7 +636,7 @@ def build_html_report(
       }},
       'ja': {{
         title: '写真品質・自動セレクト監査レポート',
-        subtitle: 'シャープネス・露出・ノイズ・色彩・構図・解像度・連写重複を自動判定',
+        subtitle: 'シャープネス・露出・ノイズ・カラーホイール調色提案・構図・解像度・連写重複を自動判定',
         modeLabel: 'モード',
         kpiTotal: '総枚数', kpiKeep: '採用', kpiReview: '要確認', kpiReject: '不採用',
         kpiDup: '重複グループ', kpiAvg: '平均スコア',
@@ -515,10 +646,13 @@ def build_html_report(
         scoreSharpness: 'シャープネス', scoreExposure: '露出バランス', scoreNoise: 'ノイズ耐性',
         scoreColor: '色彩', scoreComposition: '構図', scoreResolution: '解像度',
         specRes: '解像度:', specExp: '露出:', specWhiteBg: '白背景率:', specTone: '色温度:',
+        colOverall: '全体の色', colSubject: '被写体の色', colBackground: '背景の色', colPalette: '主要パレット',
+        wheelCur: '現在の傾向', wheelTgt: '推奨方向',
         noExif: 'EXIF情報なし', passedAll: '✓ 全チェック合格', adviceTitle: '改善アドバイス',
         verdicts: {{ keep: '採用', review: '要確認', reject: '不採用', error: 'エラー' }},
         expMap: {{ well_exposed: '適正露出', overexposed: '露出オーバー', underexposed: '露出アンダー', low_contrast: '低コントラスト' }},
         toneMap: {{ warm: '暖色系', neutral: 'ニュートラル', cool: '寒色系' }},
+        colors: {{ red: '赤', orange: 'オレンジ', yellow: '黄', green: '緑', cyan: 'シアン', blue: '青', purple: '紫', magenta: 'マゼンタ', white: '白', gray: 'グレー', black: '黒' }},
         issues: {{
           blurry: 'ピンボケ・ブレ', overexposed: '白飛び', underexposed: '露出不足', low_contrast: 'コントラスト不足',
           high_noise: 'ノイズ多め', low_resolution: '解像度不足', non_white_background: '非白背景',
@@ -526,6 +660,16 @@ def build_html_report(
         }},
         dupBest: (g) => `★ ベストショット (${{g}})`,
         dupCopy: (g) => `重複 (${{g}})`,
+        gradingTip: (it, cMap) => {{
+          const w = it.colorWheel;
+          if (!w) return '';
+          const tgt = cMap[w.gradingTargetName] || w.gradingTargetName;
+          const deg = Math.round(w.gradingTargetHue);
+          if (w.gradingStyle === 'cool_shadows_balance') return `調色提案：暖色寄りです。シャドウを「${{tgt}} (${{deg}}°)」方向へ少し寄せると引き締まります。`;
+          if (w.gradingStyle === 'warm_highlights_balance') return `調色提案：寒色寄りです。ハイライトを「${{tgt}} (${{deg}}°)」方向へ温めると自然になります。`;
+          if (w.gradingStyle === 'boost_vibrance') return `調色提案：彩度が控えめです。「${{tgt}} (${{deg}}°)」方向へ自然な彩度を足すと映えます。`;
+          return `調色提案：背景やシャドウを補色の「${{tgt}} (${{deg}}°)」方向へ寄せると被写体が際立ちます。`;
+        }},
         advice: (it) => {{
           if (it.status !== 'ok') return ['画像URLが公開アクセス可能で、有効なJPEG/PNG/WebP/TIFFであることを確認してください。'];
           const tips = [];
@@ -573,6 +717,10 @@ def build_html_report(
         const tn = el.dataset.tone;
         el.textContent = t.toneMap[tn] || tn || '—';
       }});
+      document.querySelectorAll('[data-cname]').forEach(el => {{
+        const cn = el.dataset.cname;
+        el.textContent = (t.colors && t.colors[cn]) || cn;
+      }});
       document.querySelectorAll('[data-issue]').forEach(el => {{
         const iss = el.dataset.issue;
         el.textContent = t.issues[iss] || iss.replace('_', ' ');
@@ -582,6 +730,10 @@ def build_html_report(
       }});
       document.querySelectorAll('[data-dup-copy]').forEach(el => {{
         el.textContent = t.dupCopy(el.dataset.dupCopy);
+      }});
+      document.querySelectorAll('[data-grading-idx]').forEach(el => {{
+        const it = REPORT_DATA.items[parseInt(el.dataset.gradingIdx, 10)];
+        if (it && t.gradingTip) el.textContent = t.gradingTip(it, t.colors || {{}});
       }});
       document.querySelectorAll('.advice-list').forEach(ul => {{
         const it = REPORT_DATA.items[parseInt(ul.dataset.cardIdx, 10)];

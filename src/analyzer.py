@@ -289,10 +289,100 @@ def _compute_noise(gray_img: Image.Image, gray_arr: np.ndarray) -> float:
     return round(min(100.0, (sigma / 18.0) * 100.0), 1)
 
 
+def _rgb_to_hsv_deg(r: float, g: float, b: float) -> tuple[float, float, float]:
+    """Convert 0-255 RGB to (hue_deg 0-360, sat_pct 0-100, val_pct 0-100)."""
+    rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
+    mx, mn = max(rf, gf, bf), min(rf, gf, bf)
+    df = mx - mn
+    if df == 0:
+        h = 0.0
+    elif mx == rf:
+        h = (60.0 * ((gf - bf) / df) + 360.0) % 360.0
+    elif mx == gf:
+        h = (60.0 * ((bf - rf) / df) + 120.0) % 360.0
+    else:
+        h = (60.0 * ((rf - gf) / df) + 240.0) % 360.0
+    s = 0.0 if mx == 0 else (df / mx) * 100.0
+    v = mx * 100.0
+    return round(h, 1), round(s, 1), round(v, 1)
+
+
+def _hsv_deg_to_hex(h: float, s: float, v: float) -> str:
+    """Convert (hue 0-360, sat 0-100, val 0-100) to #RRGGBB."""
+    sf, vf = max(0.0, min(1.0, s / 100.0)), max(0.0, min(1.0, v / 100.0))
+    c = vf * sf
+    x = c * (1.0 - abs(((h / 60.0) % 2.0) - 1.0))
+    m = vf - c
+    if h < 60:
+        rp, gp, bp = c, x, 0.0
+    elif h < 120:
+        rp, gp, bp = x, c, 0.0
+    elif h < 180:
+        rp, gp, bp = 0.0, c, x
+    elif h < 240:
+        rp, gp, bp = 0.0, x, c
+    elif h < 300:
+        rp, gp, bp = x, 0.0, c
+    else:
+        rp, gp, bp = c, 0.0, x
+    ri, gi, bi = int(round((rp + m) * 255)), int(round((gp + m) * 255)), int(round((bp + m) * 255))
+    return f'#{ri:02X}{gi:02X}{bi:02X}'
+
+
+def _hue_to_color_name(h: float, s: float, v: float) -> str:
+    """Return a clean machine-readable color family name."""
+    if v < 16.0:
+        return 'black'
+    if s < 12.0:
+        if v > 85.0:
+            return 'white'
+        return 'gray'
+    if h < 15 or h >= 345:
+        return 'red'
+    if h < 42:
+        return 'orange'
+    if h < 68:
+        return 'yellow'
+    if h < 155:
+        return 'green'
+    if h < 195:
+        return 'cyan'
+    if h < 250:
+        return 'blue'
+    if h < 290:
+        return 'purple'
+    return 'magenta'
+
+
+def _summarize_region_color(region_rgb: np.ndarray) -> dict[str, Any]:
+    """Summarize a region's representative color, preferring chromatic pixels when present."""
+    pixels = region_rgb.reshape(-1, 3).astype(np.float32)
+    if pixels.size == 0:
+        return {'hex': '#808080', 'hue': 0.0, 'saturation': 0.0, 'brightness': 50.0, 'name': 'gray'}
+
+    mx = np.max(pixels, axis=1)
+    mn = np.min(pixels, axis=1)
+    chroma = mx - mn
+    # Weight chromatic pixels slightly higher so subject color isn't washed out by neutral shadows
+    weights = 1.0 + (chroma / 255.0) * 2.5
+    mean_rgb = np.average(pixels, axis=0, weights=weights)
+    r, g, b = float(mean_rgb[0]), float(mean_rgb[1]), float(mean_rgb[2])
+    h, s, v = _rgb_to_hsv_deg(r, g, b)
+    hex_code = f'#{int(round(r)):02X}{int(round(g)):02X}{int(round(b)):02X}'
+    return {
+        'hex': hex_code,
+        'hue': h,
+        'saturation': s,
+        'brightness': v,
+        'name': _hue_to_color_name(h, s, v),
+    }
+
+
 def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[str, Any]:
-    """Compute Hasler-Susstrunk colorfulness, color score, color temperature, and dominant hex palette."""
+    """Compute colorfulness, overall/subject/background colors, and color-wheel grading direction."""
     small = _resize_for_analysis(rgb_img, max_side=256)
     arr = np.asarray(small, dtype=np.float32)
+    h_px, w_px, _ = arr.shape
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
 
     rg = r - g
@@ -315,7 +405,6 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
     else:
         color_temp = 'neutral'
 
-    # Color quality score (0-100): balanced vibrancy without extreme cast or oversaturation
     if colorfulness < 12.0:
         vib_score = 55.0 + (colorfulness / 12.0) * 20.0
     elif colorfulness <= 85.0:
@@ -325,6 +414,56 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
 
     cast_penalty = max(0.0, (abs(rb_diff) - 28.0) * 0.7)
     color_score = round(max(20.0, min(100.0, vib_score - cast_penalty)), 1)
+
+    # Region-based color breakdown: overall, center subject (50%), outer background (15% frame)
+    overall_color = _summarize_region_color(arr)
+
+    y1, y2 = int(h_px * 0.25), max(int(h_px * 0.75), int(h_px * 0.25) + 1)
+    x1, x2 = int(w_px * 0.25), max(int(w_px * 0.75), int(w_px * 0.25) + 1)
+    subject_color = _summarize_region_color(arr[y1:y2, x1:x2, :])
+
+    bh = max(1, int(h_px * 0.15))
+    bw = max(1, int(w_px * 0.15))
+    bg_pixels = np.concatenate(
+        [
+            arr[:bh, :, :].reshape(-1, 3),
+            arr[h_px - bh :, :, :].reshape(-1, 3),
+            arr[bh : h_px - bh, :bw, :].reshape(-1, 3),
+            arr[bh : h_px - bh, w_px - bw :, :].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    background_color = _summarize_region_color(bg_pixels)
+
+    # Color wheel grading direction recommendation
+    current_hue = subject_color['hue'] if subject_color['saturation'] >= 14.0 else overall_color['hue']
+    current_sat = max(subject_color['saturation'], overall_color['saturation'])
+    comp_hue = round((current_hue + 180.0) % 360.0, 1)
+
+    if rb_diff > 18.0:
+        grading_style = 'cool_shadows_balance'
+        target_hue = 200.0  # Cool teal/cyan shadow counter-balance
+    elif rb_diff < -18.0:
+        grading_style = 'warm_highlights_balance'
+        target_hue = 38.0  # Warm golden amber highlight balance
+    elif colorfulness < 22.0:
+        grading_style = 'boost_vibrance'
+        target_hue = current_hue if current_sat >= 10.0 else 36.0
+    else:
+        grading_style = 'complementary_pop'
+        target_hue = comp_hue
+
+    color_wheel = {
+        'currentHue': current_hue,
+        'currentSaturation': round(current_sat, 1),
+        'subjectHue': subject_color['hue'],
+        'backgroundHue': background_color['hue'],
+        'complementaryHue': comp_hue,
+        'gradingTargetHue': target_hue,
+        'gradingTargetHex': _hsv_deg_to_hex(target_hue, 72.0, 88.0),
+        'gradingTargetName': _hue_to_color_name(target_hue, 72.0, 88.0),
+        'gradingStyle': grading_style,
+    }
 
     dominant_colors: list[dict[str, Any]] = []
     if extract_colors:
@@ -348,6 +487,10 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
         'colorScore': color_score,
         'colorfulnessScore': colorfulness,
         'colorTemperature': color_temp,
+        'overallColor': overall_color,
+        'subjectColor': subject_color,
+        'backgroundColor': background_color,
+        'colorWheel': color_wheel,
         'dominantColors': dominant_colors,
     }
 
@@ -599,6 +742,10 @@ def analyze_image_bytes(
         'resolutionScore': resolution_score,
         'colorfulnessScore': colors['colorfulnessScore'],
         'colorTemperature': colors['colorTemperature'],
+        'overallColor': colors['overallColor'],
+        'subjectColor': colors['subjectColor'],
+        'backgroundColor': colors['backgroundColor'],
+        'colorWheel': colors['colorWheel'],
         'dominantColors': colors['dominantColors'],
         'whiteBackgroundPct': white_bg_pct,
         'isWhiteBackground': is_white_bg,
