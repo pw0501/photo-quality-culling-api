@@ -1,4 +1,4 @@
-"""Apify Actor entrypoint for Photo Quality, Blur & Exposure Analyzer."""
+"""Apify Actor entrypoint for Photo Quality, Blur, EXIF & Exposure Analyzer."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import httpx
 from apify import Actor
 
 from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
+from .report import build_html_report
 from .samples import generate_example_images
 
 MAX_IMAGE_BYTES = 50 * 1024 * 1024  # 50 MB safety cap per image
@@ -66,6 +67,17 @@ def _make_error_item(url: str, error_msg: str) -> dict[str, Any]:
         'perceptualHash': None,
         'duplicateGroupId': None,
         'isBestInGroup': None,
+        'cameraMake': None,
+        'cameraModel': None,
+        'lensModel': None,
+        'iso': None,
+        'fNumber': None,
+        'shutterSpeed': None,
+        'focalLengthMm': None,
+        'dateTaken': None,
+        'hasGps': False,
+        'gpsLatitude': None,
+        'gpsLongitude': None,
         'error': error_msg,
     }
 
@@ -96,7 +108,6 @@ async def main() -> None:
         timeout_secs = max(5, min(120, int(actor_input.get('requestTimeoutSecs', 30) or 30)))
         include_failed = bool(actor_input.get('includeFailedItems', True))
 
-        # Expand "example" entries into built-in sample tasks; keep regular URLs
         tasks_spec: list[tuple[str, bytes | None]] = []
         for entry in raw_urls:
             cleaned = str(entry).strip()
@@ -121,7 +132,7 @@ async def main() -> None:
 
         semaphore = asyncio.Semaphore(max_concurrency)
         headers = {
-            'User-Agent': 'PhotoQualityCullingAPI/1.0 (+https://apify.com)',
+            'User-Agent': 'PhotoQualityCullingAPI/1.1 (+https://apify.com)',
             'Accept': 'image/*,*/*;q=0.8',
         }
 
@@ -148,46 +159,63 @@ async def main() -> None:
             duplicate_groups = annotate_duplicate_groups(results, threshold=config.duplicate_threshold)
 
         # Charge per successfully analyzed image (respecting user spending limit) and push to dataset
-        charged_ok = 0
-        kept = 0
-        review = 0
-        rejected = 0
-        errors = 0
+        published_items: list[dict[str, Any]] = []
+        keep_urls: list[str] = []
+        review_urls: list[str] = []
+        reject_urls: list[str] = []
+        error_urls: list[str] = []
+        best_in_dup_urls: list[str] = []
         scores: list[float] = []
 
         for item in results:
             if item['status'] == 'ok':
                 charge_res = await Actor.charge(event_name=CHARGE_EVENT_NAME, count=1)
                 if charge_res.event_charge_limit_reached and charge_res.charged_count == 0:
-                    Actor.log.info('User spending limit reached after %d images. Stopping gracefully.', charged_ok)
+                    Actor.log.info('User spending limit reached after %d images. Stopping gracefully.', len(scores))
                     break
                 await Actor.push_data(item)
-                charged_ok += 1
+                published_items.append(item)
                 scores.append(float(item['overallScore']))
+
                 if item['verdict'] == 'keep':
-                    kept += 1
+                    keep_urls.append(item['url'])
                 elif item['verdict'] == 'review':
-                    review += 1
+                    review_urls.append(item['url'])
                 else:
-                    rejected += 1
+                    reject_urls.append(item['url'])
+
+                if item.get('duplicateGroupId') and item.get('isBestInGroup'):
+                    best_in_dup_urls.append(item['url'])
+
                 if charge_res.event_charge_limit_reached:
-                    Actor.log.info('User spending limit reached after %d images. Stopping gracefully.', charged_ok)
+                    Actor.log.info('User spending limit reached after %d images. Stopping gracefully.', len(scores))
                     break
             else:
-                errors += 1
+                error_urls.append(item['url'])
                 if include_failed:
                     await Actor.push_data(item)
+                    published_items.append(item)
 
         summary = {
             'mode': config.mode,
             'totalRequested': len(tasks_spec),
-            'analyzedCount': charged_ok,
-            'errorCount': errors,
-            'keptCount': kept,
-            'reviewCount': review,
-            'rejectedCount': rejected,
+            'analyzedCount': len(scores),
+            'errorCount': len(error_urls),
+            'keptCount': len(keep_urls),
+            'reviewCount': len(review_urls),
+            'rejectedCount': len(reject_urls),
             'duplicateGroupsCount': duplicate_groups,
             'averageOverallScore': round(sum(scores) / len(scores), 1) if scores else None,
+            'keepUrls': keep_urls,
+            'reviewUrls': review_urls,
+            'rejectUrls': reject_urls,
+            'bestInDuplicateGroupUrls': best_in_dup_urls,
+            'errorUrls': error_urls,
+            'reportKey': 'REPORT.html',
         }
         await Actor.set_value('SUMMARY', summary)
-        Actor.log.info('Audit complete: %s', summary)
+
+        report_html = build_html_report(published_items, summary)
+        await Actor.set_value('REPORT.html', report_html, content_type='text/html; charset=utf-8')
+        Actor.log.info('Audit complete: analyzed=%d, keep=%d, review=%d, reject=%d. Visual report saved to Key-Value Store key "REPORT.html".',
+                       len(scores), len(keep_urls), len(review_urls), len(reject_urls))
