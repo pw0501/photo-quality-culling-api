@@ -16,16 +16,20 @@ Detect **blurry / out-of-focus shots**, **overexposed & underexposed photos**, *
 | **Camera EXIF & GPS** | `cameraMake`, `cameraModel`, `lensModel`, `iso`, `fNumber`, `shutterSpeed`, `focalLengthMm`, `dateTaken`, `hasGps`, `gpsLatitude`, `gpsLongitude` |
 | **E-Commerce Marketplace QA** | Pure-white border check (`whiteBackgroundPct`, `isWhiteBackground`) + `1000×1000` minimum resolution enforcement |
 | **Color Palette & Temperature** | Top 5 dominant hex colors with percentages, colorfulness score, and `warm` / `neutral` / `cool` tone |
-| **Interactive Visual Report** | Self-contained **`REPORT.html`** saved to Key-Value Store with KPI cards, color swatches & filter buttons |
+| **Direct Upload or URLs** | Upload local photos or a `.zip` photoshoot archive directly in the UI, or pass HTTP/HTTPS image URLs via API/MCP |
+| **Interactive Visual Report** | Self-contained **`REPORT.html`** with preview thumbnails, 6 sub-score bars, actionable recommendations & live **EN / 繁中 / 简中 / 日本語** language switcher |
 | **Workflow-Ready Summary** | `SUMMARY` JSON with pre-sorted `keepUrls`, `reviewUrls`, `rejectUrls`, and `bestInDuplicateGroupUrls` |
 
 ---
 
 ## 30-Second Quickstart
 
-Leave `imageUrls` as `["example"]` (the default) and click **Start**. The Actor audits 4 built-in sample photos in **~4 seconds** and outputs:
-1. **Dataset**: One structured JSON/CSV row per image.
-2. **Key-Value Store → `REPORT.html`**: Interactive visual quality report (open directly in browser).
+- **Upload your own photos**: Click **Upload Photos or ZIP Archive** in the Input tab to upload JPEGs/PNGs/WebPs (or a `.zip` folder of an entire shoot) and click **Start**.
+- **Or try built-in samples**: Leave `imageUrls` as `["example"]` and click **Start** to audit 4 sample photos in **~4 seconds**.
+
+You will get:
+1. **Dataset**: One structured JSON/CSV row per image (6 sub-scores + EXIF + recommendations).
+2. **Key-Value Store → `REPORT.html`**: Interactive visual quality report with thumbnails & 4-language toggle.
 3. **Key-Value Store → `SUMMARY`**: Batch KPIs + ready-to-use `keepUrls` / `rejectUrls` arrays.
 
 ---

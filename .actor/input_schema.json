@@ -1,18 +1,21 @@
 {
     "title": "Photo Quality & Culling API Input",
-    "description": "Provide image URLs to audit for sharpness/blur, exposure, dominant colors, white background compliance, and near-duplicate burst culling. Use \"example\" to run built-in test images.",
+    "description": "Upload local photos (or a .zip photoshoot archive) directly, or paste public image URLs to audit sharpness/blur, exposure, EXIF, dominant colors, white-background compliance, and near-duplicate bursts.",
     "type": "object",
     "schemaVersion": 1,
     "properties": {
-        "imageUrls": {
-            "title": "Image URLs",
+        "uploadedFiles": {
+            "title": "Upload Photos or ZIP Archive",
             "type": "array",
-            "description": "List of public HTTP/HTTPS image URLs (JPEG, PNG, WebP, TIFF, BMP) to analyze. Include \"example\" (or leave empty) to run built-in sample photos.",
+            "description": "Click to upload one or more local photos (JPEG, PNG, WebP, TIFF, BMP) or a .zip folder of photos directly from your computer/phone. When files are uploaded here, built-in example images are automatically skipped.",
+            "editor": "fileupload"
+        },
+        "imageUrls": {
+            "title": "Image URLs (Optional / For API & Workflows)",
+            "type": "array",
+            "description": "Optional list of public HTTP/HTTPS image URLs or .zip archive URLs. Leave as \"example\" (with no uploaded files) to try built-in sample photos.",
             "editor": "stringList",
             "prefill": [
-                "example"
-            ],
-            "default": [
                 "example"
             ]
         },
