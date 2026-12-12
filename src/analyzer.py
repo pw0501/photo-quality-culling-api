@@ -1,7 +1,8 @@
-"""Pure NumPy + Pillow image quality, EXIF, sharpness, exposure, color & duplicate analysis engine."""
+"""Pure NumPy + Pillow image quality, EXIF, 6-score audit, thumbnail & recommendation engine."""
 
 from __future__ import annotations
 
+import base64
 import io
 import math
 from dataclasses import dataclass
@@ -157,7 +158,6 @@ def _extract_exif(raw_img: Image.Image) -> dict[str, Any]:
                 out['gpsLatitude'] = lat
                 out['gpsLongitude'] = lon
     except Exception:
-        # Malformed EXIF should never fail image quality analysis
         pass
 
     return out
@@ -172,8 +172,17 @@ def _resize_for_analysis(img: Image.Image, max_side: int = 1024) -> Image.Image:
     return img.resize(new_size, Image.Resampling.LANCZOS)
 
 
-def _compute_sharpness(gray: np.ndarray) -> tuple[float, float, float]:
-    """Compute resolution-normalized sharpness using Laplacian variance and Sobel gradient."""
+def _make_thumbnail_data_uri(rgb_img: Image.Image, max_side: int = 420, quality: int = 75) -> str:
+    """Create a compact base64 JPEG data URI for embedding inside REPORT.html."""
+    thumb = _resize_for_analysis(rgb_img, max_side=max_side)
+    buf = io.BytesIO()
+    thumb.save(buf, format='JPEG', quality=quality, optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode('ascii')
+    return f'data:image/jpeg;base64,{b64}'
+
+
+def _compute_sharpness_and_composition(gray: np.ndarray) -> tuple[float, float, float, float]:
+    """Compute resolution-normalized sharpness + rule-of-thirds composition balance."""
     g = gray.astype(np.float32)
 
     lap = (
@@ -199,8 +208,26 @@ def _compute_sharpness(gray: np.ndarray) -> tuple[float, float, float]:
 
     lap_norm = min(100.0, (math.log1p(lap_var) / math.log1p(1800.0)) * 100.0)
     ten_norm = min(100.0, (math.log1p(tenengrad_mean) / math.log1p(140.0)) * 100.0)
-    score = round(0.6 * lap_norm + 0.4 * ten_norm, 1)
-    return score, round(lap_var, 2), round(tenengrad_mean, 2)
+    sharpness_score = round(0.6 * lap_norm + 0.4 * ten_norm, 1)
+
+    # Composition score: compare visual detail energy in the central 60% / rule-of-thirds
+    # power zone against outer edges, plus check subject presence.
+    gh, gw = grad_mag.shape
+    total_energy = float(np.mean(grad_mag)) + 1e-6
+    y1, y2 = int(gh * 0.18), max(int(gh * 0.82), int(gh * 0.18) + 1)
+    x1, x2 = int(gw * 0.18), max(int(gw * 0.82), int(gw * 0.18) + 1)
+    inner_energy = float(np.mean(grad_mag[y1:y2, x1:x2]))
+    focus_ratio = inner_energy / total_energy  # >1.0 means subject detail sits nicely inside frame
+
+    # Penalize completely blank/flat frames; reward strong interior subject framing
+    if total_energy < 3.0:
+        composition_score = 35.0
+    else:
+        ratio_score = min(100.0, max(45.0, 55.0 + (focus_ratio - 0.75) * 65.0))
+        detail_bonus = min(15.0, (math.log1p(total_energy) / math.log1p(80.0)) * 15.0)
+        composition_score = round(min(100.0, max(30.0, ratio_score * 0.85 + detail_bonus)), 1)
+
+    return sharpness_score, round(lap_var, 2), round(tenengrad_mean, 2), composition_score
 
 
 def _compute_exposure(gray: np.ndarray) -> dict[str, Any]:
@@ -263,7 +290,7 @@ def _compute_noise(gray_img: Image.Image, gray_arr: np.ndarray) -> float:
 
 
 def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[str, Any]:
-    """Compute Hasler-Susstrunk colorfulness, color temperature, and dominant hex palette."""
+    """Compute Hasler-Susstrunk colorfulness, color score, color temperature, and dominant hex palette."""
     small = _resize_for_analysis(rgb_img, max_side=256)
     arr = np.asarray(small, dtype=np.float32)
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
@@ -288,6 +315,17 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
     else:
         color_temp = 'neutral'
 
+    # Color quality score (0-100): balanced vibrancy without extreme cast or oversaturation
+    if colorfulness < 12.0:
+        vib_score = 55.0 + (colorfulness / 12.0) * 20.0
+    elif colorfulness <= 85.0:
+        vib_score = 80.0 + ((colorfulness - 12.0) / 73.0) * 20.0
+    else:
+        vib_score = max(65.0, 100.0 - (colorfulness - 85.0) * 0.4)
+
+    cast_penalty = max(0.0, (abs(rb_diff) - 28.0) * 0.7)
+    color_score = round(max(20.0, min(100.0, vib_score - cast_penalty)), 1)
+
     dominant_colors: list[dict[str, Any]] = []
     if extract_colors:
         quantized = small.quantize(colors=5, method=Image.Quantize.MEDIANCUT)
@@ -307,10 +345,23 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
                 )
 
     return {
+        'colorScore': color_score,
         'colorfulnessScore': colorfulness,
         'colorTemperature': color_temp,
         'dominantColors': dominant_colors,
     }
+
+
+def _compute_resolution_score(width: int, height: int, config: AuditConfig) -> float:
+    """Score resolution readiness (0-100) relative to target mode."""
+    mp = (width * height) / 1_000_000.0
+    target_mp = 2.0 if config.mode == 'strict' else (1.0 if config.mode == 'ecommerce' else 0.9)
+    base = min(100.0, (math.log1p(mp * 4.0) / math.log1p(target_mp * 6.0)) * 100.0)
+    min_w = config.effective_min_width
+    min_h = config.effective_min_height
+    if (min_w > 0 and width < min_w) or (min_h > 0 and height < min_h):
+        base = min(base, 55.0)
+    return round(max(10.0, min(100.0, base)), 1)
 
 
 def _compute_white_background(rgb_arr: np.ndarray) -> tuple[float, bool]:
@@ -346,12 +397,84 @@ def hamming_distance(hex_a: str, hex_b: str) -> int:
     return (int(hex_a, 16) ^ int(hex_b, 16)).bit_count()
 
 
+def _build_recommendations(
+    *,
+    issues: list[str],
+    sharpness_score: float,
+    blur_threshold: float,
+    exposure: dict[str, Any],
+    noise_level: float,
+    width: int,
+    height: int,
+    config: AuditConfig,
+    white_bg_pct: float,
+    color_temp: str,
+    color_score: float,
+) -> list[str]:
+    """Generate concrete, actionable photography & e-commerce improvement tips."""
+    tips: list[str] = []
+
+    if 'blurry' in issues:
+        tips.append(
+            f'Focus is soft/blurry (sharpness {sharpness_score}/100 vs threshold {blur_threshold:.0f}). '
+            'Use a faster shutter speed (>= 1/250s), verify autofocus lock, or select a sharper frame.'
+        )
+
+    exp_status = exposure['exposureStatus']
+    if exp_status == 'overexposed':
+        tips.append(
+            f'Overexposed highlights (mean brightness {exposure["brightnessMean"]}/255, '
+            f'{exposure["highlightClipPct"]}% clipped white). Reduce exposure by -1.0 to -1.5 EV or recover highlights in RAW.'
+        )
+    elif exp_status == 'underexposed':
+        tips.append(
+            f'Underexposed frame (mean brightness {exposure["brightnessMean"]}/255, '
+            f'{exposure["shadowClipPct"]}% crushed shadows). Lift exposure by +1.0 EV, add fill light, or widen aperture.'
+        )
+    elif exp_status == 'low_contrast':
+        tips.append(
+            f'Flat tonal contrast (std {exposure["contrastStd"]}). Set proper black/white points or add +15–25 contrast/clarity in post.'
+        )
+
+    if 'high_noise' in issues:
+        tips.append(
+            f'High sensor noise ({noise_level}/100). Apply denoise in post-processing or shoot at a lower ISO with better lighting.'
+        )
+
+    if 'low_resolution' in issues:
+        tips.append(
+            f'Resolution ({width}x{height} px) is below target ({config.effective_min_width}x{config.effective_min_height} px). '
+            'Re-export from original master or avoid heavy cropping.'
+        )
+
+    if 'non_white_background' in issues:
+        tips.append(
+            f'Border is only {white_bg_pct}% near-white (e-commerce target >= 85%). '
+            'Use a pure white backdrop or apply automated background removal before listing.'
+        )
+
+    if color_score < 72.0 and color_temp in {'warm', 'cool'}:
+        tips.append(
+            f'Noticeable {color_temp} color cast detected. Check white balance calibration if accurate product/skin tones are required.'
+        )
+
+    if not tips:
+        tips.append('Ready to publish — crisp focus, balanced exposure, clean noise floor, and solid framing.')
+
+    return tips
+
+
 def analyze_image_bytes(
     image_bytes: bytes,
     url: str,
     config: AuditConfig,
-) -> dict[str, Any]:
-    """Analyze a single image from raw bytes and return a flat, MCP-ready dictionary."""
+    include_thumbnail: bool = False,
+) -> dict[str, Any] | tuple[dict[str, Any], str]:
+    """Analyze a single image from raw bytes and return a flat, MCP-ready dictionary.
+
+    When `include_thumbnail=True`, returns `(result_dict, thumbnail_data_uri)` so the
+    caller can embed visual previews in REPORT.html without bloating the JSON dataset.
+    """
     file_size_bytes = len(image_bytes)
     with Image.open(io.BytesIO(image_bytes)) as raw_img:
         img_format = (raw_img.format or 'UNKNOWN').upper()
@@ -374,10 +497,14 @@ def analyze_image_bytes(
     analysis_gray_arr = np.asarray(analysis_gray_img, dtype=np.uint8)
     analysis_rgb_arr = np.asarray(analysis_rgb, dtype=np.uint8)
 
-    sharpness_score, laplacian_var, tenengrad_mean = _compute_sharpness(analysis_gray_arr)
+    sharpness_score, laplacian_var, tenengrad_mean, composition_score = _compute_sharpness_and_composition(
+        analysis_gray_arr
+    )
     exposure = _compute_exposure(analysis_gray_arr)
     noise_level = _compute_noise(analysis_gray_img, analysis_gray_arr)
+    noise_score = round(max(0.0, 100.0 - noise_level), 1)
     colors = _compute_color_metrics(analysis_rgb, extract_colors=config.extract_colors)
+    resolution_score = _compute_resolution_score(width, height, config)
     white_bg_pct, is_white_bg = _compute_white_background(analysis_rgb_arr)
     dhash = _compute_dhash(analysis_gray_img)
 
@@ -400,8 +527,14 @@ def analyze_image_bytes(
     if config.mode == 'ecommerce' and not is_white_bg:
         issues.append('non_white_background')
 
-    noise_score = max(0.0, 100.0 - noise_level)
-    overall_score = 0.50 * sharpness_score + 0.35 * exposure['exposureScore'] + 0.15 * noise_score
+    overall_score = (
+        0.38 * sharpness_score
+        + 0.28 * exposure['exposureScore']
+        + 0.12 * noise_score
+        + 0.10 * colors['colorScore']
+        + 0.07 * composition_score
+        + 0.05 * resolution_score
+    )
     if 'low_resolution' in issues:
         overall_score -= 15.0
     if 'non_white_background' in issues:
@@ -421,12 +554,27 @@ def analyze_image_bytes(
     else:
         verdict = 'keep'
 
-    return {
+    recommendations = _build_recommendations(
+        issues=issues,
+        sharpness_score=sharpness_score,
+        blur_threshold=config.blur_threshold,
+        exposure=exposure,
+        noise_level=noise_level,
+        width=width,
+        height=height,
+        config=config,
+        white_bg_pct=white_bg_pct,
+        color_temp=colors['colorTemperature'],
+        color_score=colors['colorScore'],
+    )
+
+    result: dict[str, Any] = {
         'url': url,
         'status': 'ok',
         'verdict': verdict,
         'overallScore': overall_score,
         'issues': issues,
+        'recommendations': recommendations,
         'width': width,
         'height': height,
         'megapixels': megapixels,
@@ -445,6 +593,10 @@ def analyze_image_bytes(
         'highlightClipPct': exposure['highlightClipPct'],
         'shadowClipPct': exposure['shadowClipPct'],
         'noiseLevel': noise_level,
+        'noiseScore': noise_score,
+        'colorScore': colors['colorScore'],
+        'compositionScore': composition_score,
+        'resolutionScore': resolution_score,
         'colorfulnessScore': colors['colorfulnessScore'],
         'colorTemperature': colors['colorTemperature'],
         'dominantColors': colors['dominantColors'],
@@ -457,13 +609,16 @@ def analyze_image_bytes(
         'error': None,
     }
 
+    if include_thumbnail:
+        return result, _make_thumbnail_data_uri(analysis_rgb)
+    return result
+
 
 def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -> int:
     """Cluster near-duplicate images via Union-Find on dHash Hamming distance.
 
     Marks the highest-scoring (tie-broken by sharpness) image in each cluster as
-    `isBestInGroup = True` and flags other copies with `near_duplicate`.
-    Returns the number of duplicate clusters detected.
+    `isBestInGroup = True` and flags other copies with `near_duplicate` + culling advice.
     """
     valid_indices = [i for i, item in enumerate(items) if item.get('status') == 'ok' and item.get('perceptualHash')]
     n = len(valid_indices)
@@ -504,6 +659,7 @@ def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -
             members,
             key=lambda idx: (items[idx].get('overallScore', 0.0), items[idx].get('sharpnessScore', 0.0)),
         )
+        best_url = items[best_idx].get('url', '')
         for idx in members:
             items[idx]['duplicateGroupId'] = group_id
             if idx == best_idx:
@@ -514,5 +670,11 @@ def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -
                     items[idx]['issues'].append('near_duplicate')
                 if items[idx]['verdict'] == 'keep':
                     items[idx]['verdict'] = 'review'
+                recs = items[idx].setdefault('recommendations', [])
+                if recs == ['Ready to publish — crisp focus, balanced exposure, clean noise floor, and solid framing.']:
+                    recs.clear()
+                recs.append(
+                    f'Near-duplicate in burst {group_id} — safe to cull and keep the sharper ★ Best in Group shot ({best_url}).'
+                )
 
     return group_counter

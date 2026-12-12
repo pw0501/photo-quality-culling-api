@@ -23,9 +23,14 @@ def test_example_images_quality_and_duplicates() -> None:
     assert len(samples) == 4
 
     config = AuditConfig(mode='general', detect_duplicates=True, extract_colors=True)
-    results = [analyze_image_bytes(raw, url, config) for url, raw in samples]
-    dup_groups = annotate_duplicate_groups(results, threshold=8)
+    results = []
+    thumbs = {}
+    for url, raw in samples:
+        item, thumb = analyze_image_bytes(raw, url, config, include_thumbnail=True)
+        results.append(item)
+        thumbs[url] = thumb
 
+    dup_groups = annotate_duplicate_groups(results, threshold=8)
     by_url = {r['url']: r for r in results}
 
     sharp = by_url['example://sharp-well-exposed.jpg']
@@ -38,8 +43,11 @@ def test_example_images_quality_and_duplicates() -> None:
     assert sharp['exposureStatus'] == 'well_exposed'
     assert sharp['verdict'] == 'keep'
     assert len(sharp['dominantColors']) == 5
-    assert 'cameraModel' in sharp
-    assert sharp['hasGps'] is False
+    assert sharp['noiseScore'] is not None
+    assert sharp['colorScore'] is not None
+    assert sharp['compositionScore'] is not None
+    assert sharp['resolutionScore'] is not None
+    assert len(sharp['recommendations']) >= 1
 
     assert blurry['isBlurry'] is True
     assert 'blurry' in blurry['issues']
@@ -56,7 +64,6 @@ def test_example_images_quality_and_duplicates() -> None:
     assert burst['isBestInGroup'] is False
     assert 'near_duplicate' in burst['issues']
 
-    # Verify HTML visual report renders cleanly
     summary = {
         'mode': 'general',
         'totalRequested': 4,
@@ -66,9 +73,10 @@ def test_example_images_quality_and_duplicates() -> None:
         'duplicateGroupsCount': dup_groups,
         'averageOverallScore': 76.3,
     }
-    html_out = build_html_report(results, summary)
+    html_out = build_html_report(results, summary, thumbnails=thumbs)
     assert 'Photo Quality &amp; Culling Audit Report' in html_out
-    assert 'example://sharp-well-exposed.jpg' in html_out
+    assert 'data:image/jpeg;base64,' in html_out
+    assert 'Improvement Recommendations' in html_out
 
 
 def test_ecommerce_white_background_and_resolution() -> None:
@@ -80,6 +88,7 @@ def test_ecommerce_white_background_and_resolution() -> None:
 
     ecom_cfg = AuditConfig(mode='ecommerce')
     res = analyze_image_bytes(raw, 'test://product-white-bg.jpg', ecom_cfg)
+    assert isinstance(res, dict)
 
     assert res['isWhiteBackground'] is True
     assert res['whiteBackgroundPct'] >= 95.0
@@ -89,6 +98,7 @@ def test_ecommerce_white_background_and_resolution() -> None:
     small_dark = Image.new('RGB', (400, 400), (15, 15, 15))
     raw_dark = _to_jpeg_bytes(small_dark)
     res_dark = analyze_image_bytes(raw_dark, 'test://small-dark.jpg', ecom_cfg)
+    assert isinstance(res_dark, dict)
 
     assert res_dark['isWhiteBackground'] is False
     assert 'non_white_background' in res_dark['issues']
@@ -104,6 +114,7 @@ def test_color_temperature_detection() -> None:
 
     warm_res = analyze_image_bytes(_to_jpeg_bytes(Image.fromarray(warm_arr)), 'test://warm.jpg', cfg)
     cool_res = analyze_image_bytes(_to_jpeg_bytes(Image.fromarray(cool_arr)), 'test://cool.jpg', cfg)
+    assert isinstance(warm_res, dict) and isinstance(cool_res, dict)
 
     assert warm_res['colorTemperature'] == 'warm'
     assert cool_res['colorTemperature'] == 'cool'

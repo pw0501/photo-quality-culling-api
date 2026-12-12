@@ -41,6 +41,7 @@ def _make_error_item(url: str, error_msg: str) -> dict[str, Any]:
         'verdict': 'error',
         'overallScore': None,
         'issues': ['download_or_decode_error'],
+        'recommendations': ['Verify that the image URL is publicly accessible and points to a valid JPEG/PNG/WebP/TIFF file.'],
         'width': None,
         'height': None,
         'megapixels': None,
@@ -59,6 +60,10 @@ def _make_error_item(url: str, error_msg: str) -> dict[str, Any]:
         'highlightClipPct': None,
         'shadowClipPct': None,
         'noiseLevel': None,
+        'noiseScore': None,
+        'colorScore': None,
+        'compositionScore': None,
+        'resolutionScore': None,
         'colorfulnessScore': None,
         'colorTemperature': None,
         'dominantColors': [],
@@ -132,9 +137,10 @@ async def main() -> None:
 
         semaphore = asyncio.Semaphore(max_concurrency)
         headers = {
-            'User-Agent': 'PhotoQualityCullingAPI/1.1 (+https://apify.com)',
+            'User-Agent': 'PhotoQualityCullingAPI/1.2 (+https://apify.com)',
             'Accept': 'image/*,*/*;q=0.8',
         }
+        thumbnails: dict[str, str] = {}
 
         async def _process_one(
             client: httpx.AsyncClient,
@@ -144,7 +150,13 @@ async def main() -> None:
             async with semaphore:
                 try:
                     img_bytes = prefetched_bytes if prefetched_bytes is not None else await _download_image(client, url)
-                    return await asyncio.to_thread(analyze_image_bytes, img_bytes, url, config)
+                    res = await asyncio.to_thread(analyze_image_bytes, img_bytes, url, config, True)
+                    assert isinstance(res, tuple)
+                    item, thumb_uri = res
+                    # Cap embedded thumbnails at 120 images so REPORT.html stays fast in browser
+                    if len(thumbnails) < 120:
+                        thumbnails[url] = thumb_uri
+                    return item
                 except Exception as exc:
                     Actor.log.warning('Failed to process %s: %s', url, exc)
                     return _make_error_item(url, str(exc))
@@ -158,7 +170,6 @@ async def main() -> None:
         if config.detect_duplicates:
             duplicate_groups = annotate_duplicate_groups(results, threshold=config.duplicate_threshold)
 
-        # Charge per successfully analyzed image (respecting user spending limit) and push to dataset
         published_items: list[dict[str, Any]] = []
         keep_urls: list[str] = []
         review_urls: list[str] = []
@@ -215,7 +226,12 @@ async def main() -> None:
         }
         await Actor.set_value('SUMMARY', summary)
 
-        report_html = build_html_report(published_items, summary)
+        report_html = build_html_report(published_items, summary, thumbnails=thumbnails)
         await Actor.set_value('REPORT.html', report_html, content_type='text/html; charset=utf-8')
-        Actor.log.info('Audit complete: analyzed=%d, keep=%d, review=%d, reject=%d. Visual report saved to Key-Value Store key "REPORT.html".',
-                       len(scores), len(keep_urls), len(review_urls), len(reject_urls))
+        Actor.log.info(
+            'Audit complete: analyzed=%d, keep=%d, review=%d, reject=%d. Visual report saved to "REPORT.html".',
+            len(scores),
+            len(keep_urls),
+            len(review_urls),
+            len(reject_urls),
+        )
