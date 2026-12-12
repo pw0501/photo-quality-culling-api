@@ -1,4 +1,4 @@
-"""Pure NumPy + Pillow image quality, EXIF, 6-score audit, thumbnail & recommendation engine."""
+"""High-precision NumPy + Pillow image quality, saliency focus, clustering color & recommendation engine."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ class AuditConfig:
             return 48.0
         if self.mode == 'ecommerce':
             return 42.0
-        return 35.0
+        return 36.0
 
 
 def _to_float(value: Any) -> float | None:
@@ -91,17 +91,18 @@ def _dms_to_decimal(dms: Any, ref: str | None) -> float | None:
     return round(dec, 6)
 
 
-def _format_shutter(exposure_val: Any) -> str | None:
+def _format_shutter(exposure_val: Any) -> tuple[str | None, float | None]:
     sec = _to_float(exposure_val)
     if sec is None or sec <= 0:
-        return None
+        return None, None
     if sec >= 1.0:
-        return f'{sec:.1f}s'
+        return f'{sec:.1f}s', sec
     denom = round(1.0 / sec)
-    return f'1/{denom}s' if denom > 0 else f'{sec:.4f}s'
+    label = f'1/{denom}s' if denom > 0 else f'{sec:.4f}s'
+    return label, sec
 
 
-def _extract_exif(raw_img: Image.Image) -> dict[str, Any]:
+def _extract_exif(raw_img: Image.Image) -> tuple[dict[str, Any], float | None]:
     """Extract key camera, lens, exposure, date, and GPS EXIF fields safely."""
     out: dict[str, Any] = {
         'cameraMake': None,
@@ -116,10 +117,11 @@ def _extract_exif(raw_img: Image.Image) -> dict[str, Any]:
         'gpsLatitude': None,
         'gpsLongitude': None,
     }
+    shutter_sec: float | None = None
     try:
         exif = raw_img.getexif()
         if not exif:
-            return out
+            return out, None
 
         base_map = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
         out['cameraMake'] = _clean_str(base_map.get('Make'))
@@ -143,7 +145,8 @@ def _extract_exif(raw_img: Image.Image) -> dict[str, Any]:
             fnum = _to_float(sub_map.get('FNumber'))
             out['fNumber'] = round(fnum, 2) if fnum is not None else None
 
-            out['shutterSpeed'] = _format_shutter(sub_map.get('ExposureTime'))
+            shutter_str, shutter_sec = _format_shutter(sub_map.get('ExposureTime'))
+            out['shutterSpeed'] = shutter_str
 
             fl = _to_float(sub_map.get('FocalLength'))
             out['focalLengthMm'] = round(fl, 1) if fl is not None else None
@@ -160,7 +163,7 @@ def _extract_exif(raw_img: Image.Image) -> dict[str, Any]:
     except Exception:
         pass
 
-    return out
+    return out, shutter_sec
 
 
 def _resize_for_analysis(img: Image.Image, max_side: int = 1024) -> Image.Image:
@@ -172,8 +175,8 @@ def _resize_for_analysis(img: Image.Image, max_side: int = 1024) -> Image.Image:
     return img.resize(new_size, Image.Resampling.LANCZOS)
 
 
-def _make_thumbnail_data_uri(rgb_img: Image.Image, max_side: int = 420, quality: int = 75) -> str:
-    """Create a compact base64 JPEG data URI for embedding inside REPORT.html."""
+def _make_thumbnail_data_uri(rgb_img: Image.Image, max_side: int = 480, quality: int = 80) -> str:
+    """Create a crisp base64 JPEG data URI for embedding inside REPORT.html."""
     thumb = _resize_for_analysis(rgb_img, max_side=max_side)
     buf = io.BytesIO()
     thumb.save(buf, format='JPEG', quality=quality, optimize=True)
@@ -181,58 +184,143 @@ def _make_thumbnail_data_uri(rgb_img: Image.Image, max_side: int = 420, quality:
     return f'data:image/jpeg;base64,{b64}'
 
 
-def _compute_sharpness_and_composition(gray: np.ndarray) -> tuple[float, float, float, float]:
-    """Compute resolution-normalized sharpness + rule-of-thirds composition balance."""
-    g = gray.astype(np.float32)
+def _score_from_lap_ten(lap_var: float, ten_mean: float) -> float:
+    lap_norm = min(100.0, (math.log1p(max(0.0, lap_var)) / math.log1p(1800.0)) * 100.0)
+    ten_norm = min(100.0, (math.log1p(max(0.0, ten_mean)) / math.log1p(140.0)) * 100.0)
+    return round(0.60 * lap_norm + 0.40 * ten_norm, 1)
 
-    lap = (
-        g[:-2, 1:-1]
-        + g[2:, 1:-1]
-        + g[1:-1, :-2]
-        + g[1:-1, 2:]
-        - 4.0 * g[1:-1, 1:-1]
-    )
-    lap_var = float(np.var(lap))
 
-    gx = (
-        -g[:-2, :-2] + g[:-2, 2:]
-        - 2.0 * g[1:-1, :-2] + 2.0 * g[1:-1, 2:]
-        - g[2:, :-2] + g[2:, 2:]
-    )
-    gy = (
-        -g[:-2, :-2] - 2.0 * g[:-2, 1:-1] - g[:-2, 2:]
-        + g[2:, :-2] + 2.0 * g[2:, 1:-1] + g[2:, 2:]
-    )
+def _compute_saliency_and_focus(
+    rgb_arr: np.ndarray,
+    gray_arr: np.ndarray,
+    blur_threshold: float,
+) -> dict[str, Any]:
+    """Compute saliency-guided subject/background masks, regional focus, bokeh & composition."""
+    g = gray_arr.astype(np.float32)
+    h, w = g.shape
+
+    # 3x3 Laplacian
+    lap = g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:] - 4.0 * g[1:-1, 1:-1]
+    lap_var_global = float(np.var(lap))
+
+    # Sobel directional gradients
+    gx = -g[:-2, :-2] + g[:-2, 2:] - 2.0 * g[1:-1, :-2] + 2.0 * g[1:-1, 2:] - g[2:, :-2] + g[2:, 2:]
+    gy = -g[:-2, :-2] - 2.0 * g[:-2, 1:-1] - g[:-2, 2:] + g[2:, :-2] + 2.0 * g[2:, 1:-1] + g[2:, 2:]
     grad_mag = np.sqrt(gx * gx + gy * gy)
-    tenengrad_mean = float(np.mean(grad_mag))
+    ten_global = float(np.mean(grad_mag))
+    global_sharpness = _score_from_lap_ten(lap_var_global, ten_global)
 
-    lap_norm = min(100.0, (math.log1p(lap_var) / math.log1p(1800.0)) * 100.0)
-    ten_norm = min(100.0, (math.log1p(tenengrad_mean) / math.log1p(140.0)) * 100.0)
-    sharpness_score = round(0.6 * lap_norm + 0.4 * ten_norm, 1)
+    # Motion blur vs defocus anisotropy check
+    mean_gx = float(np.mean(np.abs(gx))) + 1e-4
+    mean_gy = float(np.mean(np.abs(gy))) + 1e-4
+    anisotropy = round(max(mean_gx, mean_gy) / min(mean_gx, mean_gy), 2)
 
-    # Composition score: compare visual detail energy in the central 60% / rule-of-thirds
-    # power zone against outer edges, plus check subject presence.
-    gh, gw = grad_mag.shape
-    total_energy = float(np.mean(grad_mag)) + 1e-6
-    y1, y2 = int(gh * 0.18), max(int(gh * 0.82), int(gh * 0.18) + 1)
-    x1, x2 = int(gw * 0.18), max(int(gw * 0.82), int(gw * 0.18) + 1)
-    inner_energy = float(np.mean(grad_mag[y1:y2, x1:x2]))
-    focus_ratio = inner_energy / total_energy  # >1.0 means subject detail sits nicely inside frame
+    # Build 2D perceptual saliency map on interior grid (h-2, w-2)
+    ih, iw = grad_mag.shape
+    rgb_inner = rgb_arr[1:-1, 1:-1, :].astype(np.float32)
 
-    # Penalize completely blank/flat frames; reward strong interior subject framing
-    if total_energy < 3.0:
+    bh = max(1, int(h * 0.08))
+    bw = max(1, int(w * 0.08))
+    border_pixels = np.concatenate(
+        [
+            rgb_arr[:bh, :, :].reshape(-1, 3),
+            rgb_arr[h - bh :, :, :].reshape(-1, 3),
+            rgb_arr[bh : h - bh, :bw, :].reshape(-1, 3),
+            rgb_arr[bh : h - bh, w - bw :, :].reshape(-1, 3),
+        ],
+        axis=0,
+    ).astype(np.float32)
+    bg_median = np.median(border_pixels, axis=0)
+
+    color_dist = np.sqrt(np.sum((rgb_inner - bg_median) ** 2, axis=-1))
+    cd_max = float(np.percentile(color_dist, 98)) + 1e-4
+    color_sal = np.clip(color_dist / cd_max, 0.0, 1.2)
+
+    ed_max = float(np.percentile(grad_mag, 98)) + 1e-4
+    edge_sal = np.clip(grad_mag / ed_max, 0.0, 1.2)
+
+    yy = np.linspace(-1.0, 1.0, ih, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, iw, dtype=np.float32)[None, :]
+    center_prior = np.exp(-0.85 * (xx * xx + yy * yy))
+
+    saliency = (0.45 * color_sal + 0.35 * edge_sal + 0.20) * (0.45 + 0.55 * center_prior)
+    sal_p72 = float(np.percentile(saliency, 72))
+    sal_p40 = float(np.percentile(saliency, 40))
+
+    subject_mask = saliency >= sal_p72
+    bg_mask = saliency <= sal_p40
+
+    # Regional sharpness: subject vs background
+    if np.sum(subject_mask) >= 64:
+        subj_lap = float(np.var(lap[subject_mask]))
+        subj_ten = float(np.mean(grad_mag[subject_mask]))
+        subject_sharpness = _score_from_lap_ten(subj_lap, subj_ten)
+    else:
+        subject_sharpness = global_sharpness
+
+    if np.sum(bg_mask) >= 64:
+        bg_lap = float(np.var(lap[bg_mask]))
+        bg_ten = float(np.mean(grad_mag[bg_mask]))
+        bg_sharpness = _score_from_lap_ten(bg_lap, bg_ten)
+    else:
+        bg_sharpness = global_sharpness
+
+    bokeh_ratio = round(subject_sharpness / max(bg_sharpness, 8.0), 2)
+
+    # Bokeh-aware effective sharpness: protect shallow-DOF portraits/products where subject is sharp
+    if subject_sharpness >= (blur_threshold + 10.0) and bokeh_ratio >= 1.45:
+        effective_sharpness = round(max(global_sharpness, 0.78 * subject_sharpness + 0.22 * global_sharpness), 1)
+        focus_diagnosis = 'sharp_subject_bokeh'
+    elif bg_sharpness >= (subject_sharpness + 16.0) and subject_sharpness < (blur_threshold + 4.0):
+        effective_sharpness = round(min(global_sharpness, subject_sharpness), 1)
+        focus_diagnosis = 'back_focused'
+    elif global_sharpness < blur_threshold:
+        effective_sharpness = global_sharpness
+        focus_diagnosis = 'motion_blur' if anisotropy >= 1.60 else 'defocus_blur'
+    elif global_sharpness >= 72.0:
+        effective_sharpness = global_sharpness
+        focus_diagnosis = 'tack_sharp'
+    else:
+        effective_sharpness = global_sharpness
+        focus_diagnosis = 'acceptable_focus'
+
+    # Rule-of-thirds & framing balance composition score
+    total_sal = float(np.sum(saliency)) + 1e-5
+    cx_norm = float(np.sum(saliency * ((xx + 1.0) * 0.5)) / total_sal)
+    cy_norm = float(np.sum(saliency * ((yy + 1.0) * 0.5)) / total_sal)
+    # Distance to nearest rule-of-thirds power point or intentional dead-center symmetry
+    thirds_pts = [(1 / 3, 1 / 3), (2 / 3, 1 / 3), (1 / 3, 2 / 3), (2 / 3, 2 / 3), (0.5, 0.5)]
+    min_dist = min(math.hypot(cx_norm - px, cy_norm - py) for px, py in thirds_pts)
+    edge_crowd = float(np.mean(saliency[: max(1, int(ih * 0.06)), :])) / (float(np.mean(saliency)) + 1e-5)
+
+    if ten_global < 3.0:
         composition_score = 35.0
     else:
-        ratio_score = min(100.0, max(45.0, 55.0 + (focus_ratio - 0.75) * 65.0))
-        detail_bonus = min(15.0, (math.log1p(total_energy) / math.log1p(80.0)) * 15.0)
-        composition_score = round(min(100.0, max(30.0, ratio_score * 0.85 + detail_bonus)), 1)
+        placement_score = max(50.0, 100.0 - min_dist * 115.0)
+        crowd_penalty = max(0.0, (edge_crowd - 1.15) * 18.0)
+        sep_bonus = min(10.0, max(0.0, (bokeh_ratio - 1.0) * 7.0))
+        composition_score = round(max(30.0, min(100.0, placement_score - crowd_penalty + sep_bonus)), 1)
 
-    return sharpness_score, round(lap_var, 2), round(tenengrad_mean, 2), composition_score
+    return {
+        'sharpnessScore': effective_sharpness,
+        'globalSharpness': global_sharpness,
+        'subjectSharpness': subject_sharpness,
+        'backgroundSharpness': bg_sharpness,
+        'bokehRatio': bokeh_ratio,
+        'focusDiagnosis': focus_diagnosis,
+        'motionAnisotropy': anisotropy,
+        'laplacianVariance': round(lap_var_global, 2),
+        'tenengradMean': round(ten_global, 2),
+        'compositionScore': composition_score,
+        'subjectCentroid': [round(cx_norm, 3), round(cy_norm, 3)],
+        'subjectMask': subject_mask,
+        'bgMask': bg_mask,
+    }
 
 
-def _compute_exposure(gray: np.ndarray) -> dict[str, Any]:
-    """Evaluate brightness, contrast, and highlight/shadow clipping."""
-    g = gray.astype(np.float32)
+def _compute_exposure_and_histogram(rgb_arr: np.ndarray, gray_arr: np.ndarray) -> dict[str, Any]:
+    """Evaluate brightness, contrast, dynamic range, clipping, and 24-bin RGB/Luma histogram."""
+    g = gray_arr.astype(np.float32)
     mean_b = float(np.mean(g))
     std_c = float(np.std(g))
     total = float(g.size) if g.size else 1.0
@@ -240,40 +328,67 @@ def _compute_exposure(gray: np.ndarray) -> dict[str, Any]:
     highlight_clip_pct = float(np.sum(g >= 250.0) / total * 100.0)
     shadow_clip_pct = float(np.sum(g <= 5.0) / total * 100.0)
 
+    p02, p50, p98 = [float(v) for v in np.percentile(g, [2, 50, 98])]
+    dynamic_range_span = round(p98 - p02, 1)
+
     brightness_penalty = 0.0
-    if mean_b < 70.0:
-        brightness_penalty = min(55.0, (70.0 - mean_b) * 1.1)
-    elif mean_b > 195.0:
-        brightness_penalty = min(55.0, (mean_b - 195.0) * 1.1)
+    if mean_b < 72.0:
+        brightness_penalty = min(58.0, (72.0 - mean_b) * 1.15)
+    elif mean_b > 192.0:
+        brightness_penalty = min(62.0, (mean_b - 192.0) * 1.2)
 
     contrast_penalty = 0.0
     if std_c < 28.0:
         contrast_penalty = min(35.0, (28.0 - std_c) * 1.4)
 
     clip_penalty = 0.0
-    if highlight_clip_pct > 10.0:
-        clip_penalty += min(30.0, (highlight_clip_pct - 10.0) * 0.8)
+    if highlight_clip_pct > 8.0:
+        clip_penalty += min(38.0, (highlight_clip_pct - 8.0) * 0.85)
     if shadow_clip_pct > 10.0:
-        clip_penalty += min(30.0, (shadow_clip_pct - 10.0) * 0.8)
+        clip_penalty += min(35.0, (shadow_clip_pct - 10.0) * 0.8)
 
     exposure_score = round(max(0.0, min(100.0, 100.0 - brightness_penalty - contrast_penalty - clip_penalty)), 1)
 
-    if mean_b > 205.0 or highlight_clip_pct > 25.0:
+    if mean_b > 202.0 or highlight_clip_pct > 22.0:
         exposure_status = 'overexposed'
-    elif mean_b < 55.0 or shadow_clip_pct > 25.0:
+    elif mean_b < 56.0 or shadow_clip_pct > 25.0:
         exposure_status = 'underexposed'
     elif std_c < 22.0:
         exposure_status = 'low_contrast'
     else:
         exposure_status = 'well_exposed'
 
+    # Recommended EV compensation estimate
+    target_mid = 126.0
+    ev_shift = round(math.log2(max(12.0, target_mid) / max(12.0, mean_b)), 1)
+    ev_shift = max(-2.5, min(2.5, ev_shift))
+
+    # 24-bin normalized histogram (0-100) for Luma, R, G, B
+    bins = np.linspace(0, 256, 25)
+
+    def _norm_hist(channel: np.ndarray) -> list[int]:
+        counts, _ = np.histogram(channel, bins=bins)
+        peak = float(np.max(counts)) or 1.0
+        return [int(round((float(c) / peak) * 100.0)) for c in counts]
+
+    histogram = {
+        'luma': _norm_hist(gray_arr),
+        'r': _norm_hist(rgb_arr[:, :, 0]),
+        'g': _norm_hist(rgb_arr[:, :, 1]),
+        'b': _norm_hist(rgb_arr[:, :, 2]),
+    }
+
     return {
         'exposureScore': exposure_score,
         'exposureStatus': exposure_status,
         'brightnessMean': round(mean_b, 1),
+        'medianLuma': round(p50, 1),
         'contrastStd': round(std_c, 1),
+        'dynamicRangeSpan': dynamic_range_span,
         'highlightClipPct': round(highlight_clip_pct, 2),
         'shadowClipPct': round(shadow_clip_pct, 2),
+        'suggestedEvShift': ev_shift,
+        'histogram': histogram,
     }
 
 
@@ -330,59 +445,131 @@ def _hsv_deg_to_hex(h: float, s: float, v: float) -> str:
 
 
 def _hue_to_color_name(h: float, s: float, v: float) -> str:
-    """Return a clean machine-readable color family name."""
+    """Return an expressive, accurate photography color family key."""
     if v < 16.0:
         return 'black'
     if s < 12.0:
-        if v > 85.0:
+        if v > 86.0:
             return 'white'
         return 'gray'
-    if h < 15 or h >= 345:
+    if h < 14 or h >= 346:
         return 'red'
-    if h < 42:
+    if h < 28:
+        return 'coral'
+    if h < 45:
         return 'orange'
-    if h < 68:
-        return 'yellow'
-    if h < 155:
+    if h < 66:
+        return 'gold'
+    if h < 150:
         return 'green'
-    if h < 195:
+    if h < 182:
+        return 'teal'
+    if h < 206:
         return 'cyan'
-    if h < 250:
+    if h < 252:
         return 'blue'
-    if h < 290:
+    if h < 292:
         return 'purple'
     return 'magenta'
 
 
-def _summarize_region_color(region_rgb: np.ndarray) -> dict[str, Any]:
-    """Summarize a region's representative color, preferring chromatic pixels when present."""
-    pixels = region_rgb.reshape(-1, 3).astype(np.float32)
-    if pixels.size == 0:
-        return {'hex': '#808080', 'hue': 0.0, 'saturation': 0.0, 'brightness': 50.0, 'name': 'gray'}
+def _cluster_dominant_color(pixels_rgb: np.ndarray, prefer_chromatic: bool = False) -> dict[str, Any]:
+    """Extract true dominant perceptual color cluster medoid instead of muddy RGB mean."""
+    pts = pixels_rgb.reshape(-1, 3).astype(np.float32)
+    if pts.shape[0] == 0:
+        return {'hex': '#808080', 'hue': 0.0, 'saturation': 0.0, 'brightness': 50.0, 'name': 'gray', 'sharePct': 0.0}
 
-    mx = np.max(pixels, axis=1)
-    mn = np.min(pixels, axis=1)
-    chroma = mx - mn
-    # Weight chromatic pixels slightly higher so subject color isn't washed out by neutral shadows
-    weights = 1.0 + (chroma / 255.0) * 2.5
-    mean_rgb = np.average(pixels, axis=0, weights=weights)
-    r, g, b = float(mean_rgb[0]), float(mean_rgb[1]), float(mean_rgb[2])
-    h, s, v = _rgb_to_hsv_deg(r, g, b)
-    hex_code = f'#{int(round(r)):02X}{int(round(g)):02X}{int(round(b)):02X}'
+    # Subsample up to 4096 pixels deterministically for speed
+    if pts.shape[0] > 4096:
+        step = max(1, pts.shape[0] // 4096)
+        pts = pts[::step]
+
+    mx = np.max(pts, axis=1)
+    mn = np.min(pts, axis=1)
+    df = mx - mn
+    sat = np.where(mx > 0, (df / np.maximum(mx, 1.0)) * 100.0, 0.0)
+    val = (mx / 255.0) * 100.0
+
+    # Vectorized hue 0..360
+    r, g, b = pts[:, 0], pts[:, 1], pts[:, 2]
+    safe_df = np.where(df > 0, df, 1.0)
+    hue = np.zeros_like(mx)
+    mask_r = (df > 0) & (mx == r)
+    mask_g = (df > 0) & (mx == g) & (~mask_r)
+    mask_b = (df > 0) & (~mask_r) & (~mask_g)
+    hue[mask_r] = (60.0 * ((g[mask_r] - b[mask_r]) / safe_df[mask_r]) + 360.0) % 360.0
+    hue[mask_g] = (60.0 * ((b[mask_g] - r[mask_g]) / safe_df[mask_g]) + 120.0) % 360.0
+    hue[mask_b] = (60.0 * ((r[mask_b] - g[mask_b]) / safe_df[mask_b]) + 240.0) % 360.0
+
+    # 15 perceptual buckets: 12 chromatic 30-deg hue bins + 3 achromatic bins (12=black, 13=gray, 14=white)
+    chromatic_mask = (sat >= 15.0) & (val >= 16.0)
+    bins = np.zeros(pts.shape[0], dtype=np.int32)
+    bins[chromatic_mask] = (np.floor(((hue[chromatic_mask] + 15.0) % 360.0) / 30.0).astype(np.int32)) % 12
+    achrom = ~chromatic_mask
+    bins[achrom & (val < 20.0)] = 12
+    bins[achrom & (val >= 20.0) & (val <= 84.0)] = 13
+    bins[achrom & (val > 84.0)] = 14
+
+    counts = np.bincount(bins, minlength=15)
+    total_n = float(pts.shape[0])
+
+    # If prefer_chromatic (e.g. Subject / Accent) and chromatic pixels represent >= 16% of region, pick top chromatic bin
+    chrom_share = float(np.sum(counts[:12])) / total_n
+    if prefer_chromatic and chrom_share >= 0.16:
+        best_bin = int(np.argmax(counts[:12]))
+    else:
+        best_bin = int(np.argmax(counts))
+
+    cluster_pts = pts[bins == best_bin]
+    if cluster_pts.shape[0] == 0:
+        cluster_pts = pts
+
+    # Medoid / median RGB inside the winning homogeneous perceptual bin -> crisp, true color!
+    med_rgb = np.median(cluster_pts, axis=0)
+    cr, cg, cb = float(med_rgb[0]), float(med_rgb[1]), float(med_rgb[2])
+    ch, cs, cv = _rgb_to_hsv_deg(cr, cg, cb)
     return {
-        'hex': hex_code,
-        'hue': h,
-        'saturation': s,
-        'brightness': v,
-        'name': _hue_to_color_name(h, s, v),
+        'hex': f'#{int(round(cr)):02X}{int(round(cg)):02X}{int(round(cb)):02X}',
+        'hue': ch,
+        'saturation': cs,
+        'brightness': cv,
+        'name': _hue_to_color_name(ch, cs, cv),
+        'sharePct': round(float(counts[best_bin]) / total_n * 100.0, 1),
     }
 
 
-def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[str, Any]:
-    """Compute colorfulness, overall/subject/background colors, and color-wheel grading direction."""
-    small = _resize_for_analysis(rgb_img, max_side=256)
+def _hue_diff(a: float, b: float) -> float:
+    d = abs(a - b) % 360.0
+    return 360.0 - d if d > 180.0 else d
+
+
+def _classify_harmony(subj: dict[str, Any], bg: dict[str, Any], accent: dict[str, Any]) -> str:
+    if subj['saturation'] < 14.0 and bg['saturation'] < 14.0 and accent['saturation'] < 18.0:
+        return 'achromatic'
+    d_sb = _hue_diff(subj['hue'], bg['hue']) if (subj['saturation'] >= 14.0 and bg['saturation'] >= 14.0) else 0.0
+    d_sa = _hue_diff(subj['hue'], accent['hue']) if (subj['saturation'] >= 14.0 and accent['saturation'] >= 18.0) else 0.0
+    span = max(d_sb, d_sa)
+    if span >= 150.0:
+        return 'complementary'
+    if 115.0 <= span < 150.0:
+        return 'split_complementary'
+    if 65.0 <= span < 115.0:
+        return 'triadic'
+    if 18.0 <= span < 65.0:
+        return 'analogous'
+    return 'monochromatic'
+
+
+def _compute_color_metrics(
+    analysis_rgb: Image.Image,
+    subject_mask_full: np.ndarray,
+    bg_mask_full: np.ndarray,
+    extract_colors: bool,
+) -> dict[str, Any]:
+    """Compute colorfulness, unclipped WB cast, salient subject/bg/accent colors & color wheel harmony."""
+    small = _resize_for_analysis(analysis_rgb, max_side=256)
     arr = np.asarray(small, dtype=np.float32)
-    h_px, w_px, _ = arr.shape
+    sh, sw, _ = arr.shape
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
 
     rg = r - g
@@ -391,19 +578,26 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
     mean_root = math.sqrt(float(np.mean(rg)) ** 2 + float(np.mean(yb)) ** 2)
     colorfulness = round(std_root + 0.3 * mean_root, 1)
 
+    # Measure White Balance strictly on unclipped midtones so blown highlights never fake a cool cast
     luma = 0.299 * r + 0.587 * g + 0.114 * b
-    mid_mask = (luma >= 40.0) & (luma <= 220.0)
-    if np.any(mid_mask):
+    clipped_ratio = float(np.mean((luma >= 242.0) | (luma <= 10.0)))
+    mid_mask = (luma >= 38.0) & (luma <= 222.0)
+    if np.sum(mid_mask) >= 100 and clipped_ratio < 0.60:
         rb_diff = float(np.mean(r[mid_mask] - b[mid_mask]))
+        gm_diff = float(np.mean(g[mid_mask] - 0.5 * (r[mid_mask] + b[mid_mask])))
     else:
-        rb_diff = float(np.mean(r - b))
+        rb_diff = 0.0 if clipped_ratio >= 0.60 else float(np.mean(r - b))
+        gm_diff = 0.0
 
-    if rb_diff > 14.0:
+    if rb_diff > 15.0:
         color_temp = 'warm'
-    elif rb_diff < -14.0:
+    elif rb_diff < -15.0:
         color_temp = 'cool'
     else:
         color_temp = 'neutral'
+
+    # Estimated correlated color temperature (Kelvin approximation around 5500K daylight)
+    kelvin_est = int(round(max(2800.0, min(9500.0, 5500.0 - rb_diff * 42.0))))
 
     if colorfulness < 12.0:
         vib_score = 55.0 + (colorfulness / 12.0) * 20.0
@@ -412,40 +606,49 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
     else:
         vib_score = max(65.0, 100.0 - (colorfulness - 85.0) * 0.4)
 
-    cast_penalty = max(0.0, (abs(rb_diff) - 28.0) * 0.7)
+    cast_penalty = max(0.0, (abs(rb_diff) - 26.0) * 0.75) + max(0.0, (abs(gm_diff) - 20.0) * 0.6)
+    if clipped_ratio >= 0.55:
+        cast_penalty += 20.0
     color_score = round(max(20.0, min(100.0, vib_score - cast_penalty)), 1)
 
-    # Region-based color breakdown: overall, center subject (50%), outer background (15% frame)
-    overall_color = _summarize_region_color(arr)
-
-    y1, y2 = int(h_px * 0.25), max(int(h_px * 0.75), int(h_px * 0.25) + 1)
-    x1, x2 = int(w_px * 0.25), max(int(w_px * 0.75), int(w_px * 0.25) + 1)
-    subject_color = _summarize_region_color(arr[y1:y2, x1:x2, :])
-
-    bh = max(1, int(h_px * 0.15))
-    bw = max(1, int(w_px * 0.15))
-    bg_pixels = np.concatenate(
-        [
-            arr[:bh, :, :].reshape(-1, 3),
-            arr[h_px - bh :, :, :].reshape(-1, 3),
-            arr[bh : h_px - bh, :bw, :].reshape(-1, 3),
-            arr[bh : h_px - bh, w_px - bw :, :].reshape(-1, 3),
-        ],
-        axis=0,
+    # Downsample saliency masks to match `small` (sh, sw)
+    subj_mask_img = Image.fromarray((subject_mask_full.astype(np.uint8) * 255)).resize(
+        (sw, sh), Image.Resampling.NEAREST
     )
-    background_color = _summarize_region_color(bg_pixels)
+    bg_mask_img = Image.fromarray((bg_mask_full.astype(np.uint8) * 255)).resize(
+        (sw, sh), Image.Resampling.NEAREST
+    )
+    sm = np.asarray(subj_mask_img) > 127
+    bm = np.asarray(bg_mask_img) > 127
+
+    overall_color = _cluster_dominant_color(arr, prefer_chromatic=False)
+    subject_color = _cluster_dominant_color(arr[sm] if np.sum(sm) >= 32 else arr, prefer_chromatic=True)
+    background_color = _cluster_dominant_color(arr[bm] if np.sum(bm) >= 32 else arr, prefer_chromatic=False)
+
+    # Extract high-chroma Accent Color distinct from subject hue
+    flat_pts = arr.reshape(-1, 3)
+    mx = np.max(flat_pts, axis=1)
+    mn = np.min(flat_pts, axis=1)
+    sat_flat = np.where(mx > 0, ((mx - mn) / np.maximum(mx, 1.0)) * 100.0, 0.0)
+    vivid_pts = flat_pts[sat_flat >= np.percentile(sat_flat, 82)]
+    accent_color = _cluster_dominant_color(vivid_pts if vivid_pts.shape[0] >= 20 else flat_pts, prefer_chromatic=True)
+
+    harmony = _classify_harmony(subject_color, background_color, accent_color)
 
     # Color wheel grading direction recommendation
     current_hue = subject_color['hue'] if subject_color['saturation'] >= 14.0 else overall_color['hue']
     current_sat = max(subject_color['saturation'], overall_color['saturation'])
     comp_hue = round((current_hue + 180.0) % 360.0, 1)
 
-    if rb_diff > 18.0:
+    if clipped_ratio >= 0.50:
+        grading_style = 'recover_highlights_first'
+        target_hue = 38.0
+    elif rb_diff > 18.0:
         grading_style = 'cool_shadows_balance'
-        target_hue = 200.0  # Cool teal/cyan shadow counter-balance
+        target_hue = 202.0
     elif rb_diff < -18.0:
         grading_style = 'warm_highlights_balance'
-        target_hue = 38.0  # Warm golden amber highlight balance
+        target_hue = 36.0
     elif colorfulness < 22.0:
         grading_style = 'boost_vibrance'
         target_hue = current_hue if current_sat >= 10.0 else 36.0
@@ -457,12 +660,18 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
         'currentHue': current_hue,
         'currentSaturation': round(current_sat, 1),
         'subjectHue': subject_color['hue'],
+        'subjectSaturation': subject_color['saturation'],
         'backgroundHue': background_color['hue'],
+        'backgroundSaturation': background_color['saturation'],
+        'accentHue': accent_color['hue'],
+        'accentSaturation': accent_color['saturation'],
         'complementaryHue': comp_hue,
         'gradingTargetHue': target_hue,
-        'gradingTargetHex': _hsv_deg_to_hex(target_hue, 72.0, 88.0),
-        'gradingTargetName': _hue_to_color_name(target_hue, 72.0, 88.0),
+        'gradingTargetHex': _hsv_deg_to_hex(target_hue, 74.0, 90.0),
+        'gradingTargetName': _hue_to_color_name(target_hue, 74.0, 90.0),
         'gradingStyle': grading_style,
+        'harmony': harmony,
+        'kelvinEstimate': kelvin_est,
     }
 
     dominant_colors: list[dict[str, Any]] = []
@@ -487,28 +696,29 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
         'colorScore': color_score,
         'colorfulnessScore': colorfulness,
         'colorTemperature': color_temp,
+        'kelvinEstimate': kelvin_est,
+        'colorHarmony': harmony,
         'overallColor': overall_color,
         'subjectColor': subject_color,
         'backgroundColor': background_color,
+        'accentColor': accent_color,
         'colorWheel': color_wheel,
         'dominantColors': dominant_colors,
     }
 
 
 def _compute_resolution_score(width: int, height: int, config: AuditConfig) -> float:
-    """Score resolution readiness (0-100) relative to target mode."""
     mp = (width * height) / 1_000_000.0
     target_mp = 2.0 if config.mode == 'strict' else (1.0 if config.mode == 'ecommerce' else 0.9)
     base = min(100.0, (math.log1p(mp * 4.0) / math.log1p(target_mp * 6.0)) * 100.0)
     min_w = config.effective_min_width
     min_h = config.effective_min_height
     if (min_w > 0 and width < min_w) or (min_h > 0 and height < min_h):
-        base = min(base, 55.0)
+        base = min(base, 42.0)
     return round(max(10.0, min(100.0, base)), 1)
 
 
 def _compute_white_background(rgb_arr: np.ndarray) -> tuple[float, bool]:
-    """Check outer 5% border frame for near-white background compliance (e-commerce QA)."""
     h, w, _ = rgb_arr.shape
     bh = max(1, int(h * 0.05))
     bw = max(1, int(w * 0.05))
@@ -525,7 +735,6 @@ def _compute_white_background(rgb_arr: np.ndarray) -> tuple[float, bool]:
 
 
 def _compute_dhash(gray_img: Image.Image) -> str:
-    """Compute a 64-bit difference hash (dHash) as a 16-character hex string."""
     resized = gray_img.resize((9, 8), Image.Resampling.LANCZOS)
     pixels = np.asarray(resized, dtype=np.int16)
     diff = pixels[:, 1:] > pixels[:, :-1]
@@ -536,14 +745,73 @@ def _compute_dhash(gray_img: Image.Image) -> str:
 
 
 def hamming_distance(hex_a: str, hex_b: str) -> int:
-    """Compute Hamming distance between two 64-bit hex perceptual hashes."""
     return (int(hex_a, 16) ^ int(hex_b, 16)).bit_count()
+
+
+def _score_to_grade(score: float) -> str:
+    if score >= 90.0:
+        return 'A+'
+    if score >= 80.0:
+        return 'A'
+    if score >= 68.0:
+        return 'B'
+    if score >= 50.0:
+        return 'C'
+    return 'D'
+
+
+def _build_lightroom_recipe(
+    *,
+    exposure: dict[str, Any],
+    sharpness_score: float,
+    noise_level: float,
+    colors: dict[str, Any],
+) -> dict[str, Any]:
+    """Generate concrete Lightroom / Capture One adjustment slider suggestions."""
+    ev = exposure['suggestedEvShift']
+    exp_status = exposure['exposureStatus']
+    highlights = 0
+    shadows = 0
+    contrast = 0
+
+    if exp_status == 'overexposed':
+        highlights = -int(min(85, round(25 + exposure['highlightClipPct'] * 0.9)))
+        ev = min(ev, -0.7)
+    elif exp_status == 'underexposed':
+        shadows = int(min(75, round(25 + exposure['shadowClipPct'] * 0.8)))
+        ev = max(ev, 0.7)
+    elif exp_status == 'low_contrast':
+        contrast = 22
+        ev = 0.0
+    else:
+        ev = 0.0 if abs(ev) < 0.25 else round(ev * 0.5, 1)
+        if exposure['highlightClipPct'] > 3.0:
+            highlights = -20
+        if exposure['shadowClipPct'] > 3.0:
+            shadows = 18
+
+    sharpening = 40 if sharpness_score >= 70 else (58 if sharpness_score >= 38 else 25)
+    denoise = int(round(min(65, max(0.0, (noise_level - 12.0) * 1.3))))
+    vibrance = 16 if colors['colorfulnessScore'] < 24.0 else (0 if colors['colorfulnessScore'] <= 65.0 else -8)
+
+    wheel = colors['colorWheel']
+    return {
+        'exposureEv': ev,
+        'highlights': highlights,
+        'shadows': shadows,
+        'contrast': contrast,
+        'sharpening': sharpening,
+        'denoise': denoise,
+        'vibrance': vibrance,
+        'splitToneHue': int(round(wheel['gradingTargetHue'])),
+        'splitToneHex': wheel['gradingTargetHex'],
+    }
 
 
 def _build_recommendations(
     *,
     issues: list[str],
-    sharpness_score: float,
+    focus: dict[str, Any],
     blur_threshold: float,
     exposure: dict[str, Any],
     noise_level: float,
@@ -551,58 +819,90 @@ def _build_recommendations(
     height: int,
     config: AuditConfig,
     white_bg_pct: float,
-    color_temp: str,
-    color_score: float,
+    colors: dict[str, Any],
+    recipe: dict[str, Any],
+    exif_data: dict[str, Any],
+    shutter_sec: float | None,
 ) -> list[str]:
-    """Generate concrete, actionable photography & e-commerce improvement tips."""
+    """Generate concrete, camera- & Lightroom-specific improvement advice."""
     tips: list[str] = []
+    f_diag = focus['focusDiagnosis']
+    sharp = focus['sharpnessScore']
 
-    if 'blurry' in issues:
+    if 'blurry' in issues or f_diag == 'back_focused':
+        fl = exif_data.get('focalLengthMm')
+        shutter_str = exif_data.get('shutterSpeed')
+        if f_diag == 'motion_blur':
+            min_shutter = f'1/{max(125, int(round((fl or 50) * 2)))}s'
+            shutter_note = f' (shot at {shutter_str})' if shutter_str else ''
+            tips.append(
+                f'Directional motion blur detected{shutter_note} (sharpness {sharp}/100). '
+                f'Raise shutter speed to >= {min_shutter} or enable IBIS/tripod stabilization.'
+            )
+        elif f_diag == 'back_focused':
+            tips.append(
+                f'Missed focus / back-focus: background ({focus["backgroundSharpness"]}/100) is sharper than '
+                f'the main subject ({focus["subjectSharpness"]}/100). Use Eye/Subject AF tracking or stop down aperture.'
+            )
+        else:
+            tips.append(
+                f'Out-of-focus lens softness (sharpness {sharp}/100 vs {blur_threshold:.0f} target). '
+                'Stop down by 1–2 f-stops to deepen DOF, verify AF lock, or pick a sharper burst frame.'
+            )
+    elif f_diag == 'sharp_subject_bokeh':
         tips.append(
-            f'Focus is soft/blurry (sharpness {sharpness_score}/100 vs threshold {blur_threshold:.0f}). '
-            'Use a faster shutter speed (>= 1/250s), verify autofocus lock, or select a sharper frame.'
+            f'Strong shallow-DOF separation ({focus["bokehRatio"]}x): subject is crisp ({focus["subjectSharpness"]}/100) '
+            f'against smooth background bokeh ({focus["backgroundSharpness"]}/100).'
         )
 
     exp_status = exposure['exposureStatus']
     if exp_status == 'overexposed':
         tips.append(
-            f'Overexposed highlights (mean brightness {exposure["brightnessMean"]}/255, '
-            f'{exposure["highlightClipPct"]}% clipped white). Reduce exposure by -1.0 to -1.5 EV or recover highlights in RAW.'
+            f'Blown highlights ({exposure["highlightClipPct"]}% clipped, mean {exposure["brightnessMean"]}/255). '
+            f'Apply Exposure {recipe["exposureEv"]:+.1f} EV and Highlights {recipe["highlights"]} in RAW, or bracket -1.3 EV.'
         )
     elif exp_status == 'underexposed':
         tips.append(
-            f'Underexposed frame (mean brightness {exposure["brightnessMean"]}/255, '
-            f'{exposure["shadowClipPct"]}% crushed shadows). Lift exposure by +1.0 EV, add fill light, or widen aperture.'
+            f'Underexposed shadows ({exposure["shadowClipPct"]}% crushed, mean {exposure["brightnessMean"]}/255). '
+            f'Lift Exposure {recipe["exposureEv"]:+.1f} EV, Shadows +{recipe["shadows"]}, or add key/fill lighting.'
         )
     elif exp_status == 'low_contrast':
         tips.append(
-            f'Flat tonal contrast (std {exposure["contrastStd"]}). Set proper black/white points or add +15–25 contrast/clarity in post.'
+            f'Flat dynamic range (contrast std {exposure["contrastStd"]}). '
+            f'Apply Contrast +{recipe["contrast"]} and set crisp black/white anchor points.'
         )
 
     if 'high_noise' in issues:
+        iso_note = f' at ISO {exif_data["iso"]}' if exif_data.get('iso') else ''
         tips.append(
-            f'High sensor noise ({noise_level}/100). Apply denoise in post-processing or shoot at a lower ISO with better lighting.'
+            f'Elevated luminance grain ({noise_level}/100{iso_note}). '
+            f'Run AI Denoise (~{recipe["denoise"]}%) and shoot 1–2 stops lower ISO with wider aperture.'
         )
 
     if 'low_resolution' in issues:
         tips.append(
-            f'Resolution ({width}x{height} px) is below target ({config.effective_min_width}x{config.effective_min_height} px). '
-            'Re-export from original master or avoid heavy cropping.'
+            f'Dimensions ({width}×{height} px) fall below {config.effective_min_width}×{config.effective_min_height} px requirement. '
+            'Export from full-res master or apply 2x super-resolution upscaling.'
         )
 
     if 'non_white_background' in issues:
         tips.append(
-            f'Border is only {white_bg_pct}% near-white (e-commerce target >= 85%). '
-            'Use a pure white backdrop or apply automated background removal before listing.'
+            f'Outer frame is {white_bg_pct}% pure white (e-commerce target >= 85%). '
+            'Mask subject and fill pure #FFFFFF backdrop for marketplace compliance.'
         )
 
-    if color_score < 72.0 and color_temp in {'warm', 'cool'}:
+    wheel = colors['colorWheel']
+    if wheel['gradingStyle'] != 'recover_highlights_first' and colors['colorScore'] < 76.0:
         tips.append(
-            f'Noticeable {color_temp} color cast detected. Check white balance calibration if accurate product/skin tones are required.'
+            f'Color balance (~{colors["kelvinEstimate"]}K, {colors["colorHarmony"].replace("_", " ")}): '
+            f'grade shadows/accents toward {wheel["gradingTargetName"].title()} ({wheel["gradingTargetHue"]:.0f}° / {wheel["gradingTargetHex"]}).'
         )
 
     if not tips:
-        tips.append('Ready to publish — crisp focus, balanced exposure, clean noise floor, and solid framing.')
+        tips.append(
+            f'Studio keeper (Grade {_score_to_grade(sharp * 0.5 + exposure["exposureScore"] * 0.5)}): '
+            'tack-sharp detail, balanced histogram, clean noise floor, and harmonious color separation.'
+        )
 
     return tips
 
@@ -613,15 +913,11 @@ def analyze_image_bytes(
     config: AuditConfig,
     include_thumbnail: bool = False,
 ) -> dict[str, Any] | tuple[dict[str, Any], str]:
-    """Analyze a single image from raw bytes and return a flat, MCP-ready dictionary.
-
-    When `include_thumbnail=True`, returns `(result_dict, thumbnail_data_uri)` so the
-    caller can embed visual previews in REPORT.html without bloating the JSON dataset.
-    """
+    """Analyze a single image from raw bytes and return a flat, MCP-ready dictionary."""
     file_size_bytes = len(image_bytes)
     with Image.open(io.BytesIO(image_bytes)) as raw_img:
         img_format = (raw_img.format or 'UNKNOWN').upper()
-        exif_data = _extract_exif(raw_img)
+        exif_data, shutter_sec = _extract_exif(raw_img)
         img = ImageOps.exif_transpose(raw_img)
         width, height = img.size
         rgb_img = img.convert('RGB')
@@ -640,19 +936,26 @@ def analyze_image_bytes(
     analysis_gray_arr = np.asarray(analysis_gray_img, dtype=np.uint8)
     analysis_rgb_arr = np.asarray(analysis_rgb, dtype=np.uint8)
 
-    sharpness_score, laplacian_var, tenengrad_mean, composition_score = _compute_sharpness_and_composition(
-        analysis_gray_arr
-    )
-    exposure = _compute_exposure(analysis_gray_arr)
+    focus = _compute_saliency_and_focus(analysis_rgb_arr, analysis_gray_arr, config.blur_threshold)
+    sharpness_score = focus['sharpnessScore']
+    composition_score = focus['compositionScore']
+
+    exposure = _compute_exposure_and_histogram(analysis_rgb_arr, analysis_gray_arr)
     noise_level = _compute_noise(analysis_gray_img, analysis_gray_arr)
     noise_score = round(max(0.0, 100.0 - noise_level), 1)
-    colors = _compute_color_metrics(analysis_rgb, extract_colors=config.extract_colors)
+
+    colors = _compute_color_metrics(
+        analysis_rgb,
+        focus['subjectMask'],
+        focus['bgMask'],
+        extract_colors=config.extract_colors,
+    )
     resolution_score = _compute_resolution_score(width, height, config)
     white_bg_pct, is_white_bg = _compute_white_background(analysis_rgb_arr)
     dhash = _compute_dhash(analysis_gray_img)
 
     issues: list[str] = []
-    is_blurry = sharpness_score < config.blur_threshold
+    is_blurry = sharpness_score < config.blur_threshold or focus['focusDiagnosis'] == 'back_focused'
     if is_blurry:
         issues.append('blurry')
 
@@ -670,7 +973,10 @@ def analyze_image_bytes(
     if config.mode == 'ecommerce' and not is_white_bg:
         issues.append('non_white_background')
 
-    overall_score = (
+    # Bottleneck-calibrated Overall Score:
+    # Linear weighted base multiplied by critical focus/exposure bottleneck damping so unusable
+    # blurry or blown-out rejects score realistically in the 28-45 range rather than 65-72.
+    base_score = (
         0.38 * sharpness_score
         + 0.28 * exposure['exposureScore']
         + 0.12 * noise_score
@@ -678,28 +984,49 @@ def analyze_image_bytes(
         + 0.07 * composition_score
         + 0.05 * resolution_score
     )
+
+    bottleneck = 1.0
+    if sharpness_score < config.blur_threshold:
+        ratio = max(0.25, sharpness_score / max(1.0, config.blur_threshold))
+        bottleneck *= 0.48 + 0.52 * (ratio ** 1.15)
+    if exposure['exposureScore'] < 45.0:
+        eratio = max(0.20, exposure['exposureScore'] / 45.0)
+        bottleneck *= 0.52 + 0.48 * eratio
+
+    overall_score = base_score * bottleneck
     if 'low_resolution' in issues:
-        overall_score -= 15.0
+        overall_score -= 12.0
     if 'non_white_background' in issues:
-        overall_score -= 15.0
-    overall_score = round(max(0.0, min(100.0, overall_score)), 1)
+        overall_score -= 12.0
+    overall_score = round(max(5.0, min(100.0, overall_score)), 1)
+    quality_grade = _score_to_grade(overall_score)
 
     hard_reject_issues = {'blurry', 'overexposed', 'underexposed'}
     if config.mode == 'ecommerce':
         hard_reject_issues.add('low_resolution')
 
-    if overall_score < 48.0 or (len(hard_reject_issues.intersection(issues)) >= 2):
+    if (
+        overall_score < 50.0
+        or len(hard_reject_issues.intersection(issues)) >= 2
+        or (is_blurry and sharpness_score < (config.blur_threshold - 2.0))
+        or exposure['exposureScore'] < 30.0
+    ):
         verdict = 'reject'
-    elif is_blurry and sharpness_score < (config.blur_threshold - 4.0):
-        verdict = 'reject'
-    elif issues or overall_score < 68.0:
+    elif issues or overall_score < 70.0:
         verdict = 'review'
     else:
         verdict = 'keep'
 
+    recipe = _build_lightroom_recipe(
+        exposure=exposure,
+        sharpness_score=sharpness_score,
+        noise_level=noise_level,
+        colors=colors,
+    )
+
     recommendations = _build_recommendations(
         issues=issues,
-        sharpness_score=sharpness_score,
+        focus=focus,
         blur_threshold=config.blur_threshold,
         exposure=exposure,
         noise_level=noise_level,
@@ -707,8 +1034,10 @@ def analyze_image_bytes(
         height=height,
         config=config,
         white_bg_pct=white_bg_pct,
-        color_temp=colors['colorTemperature'],
-        color_score=colors['colorScore'],
+        colors=colors,
+        recipe=recipe,
+        exif_data=exif_data,
+        shutter_sec=shutter_sec,
     )
 
     result: dict[str, Any] = {
@@ -716,8 +1045,10 @@ def analyze_image_bytes(
         'status': 'ok',
         'verdict': verdict,
         'overallScore': overall_score,
+        'qualityGrade': quality_grade,
         'issues': issues,
         'recommendations': recommendations,
+        'lightroomRecipe': recipe,
         'width': width,
         'height': height,
         'megapixels': megapixels,
@@ -726,15 +1057,22 @@ def analyze_image_bytes(
         'format': img_format,
         'fileSizeBytes': file_size_bytes,
         'sharpnessScore': sharpness_score,
+        'subjectSharpness': focus['subjectSharpness'],
+        'backgroundSharpness': focus['backgroundSharpness'],
+        'bokehRatio': focus['bokehRatio'],
+        'focusDiagnosis': focus['focusDiagnosis'],
         'isBlurry': is_blurry,
-        'laplacianVariance': laplacian_var,
-        'tenengradMean': tenengrad_mean,
+        'laplacianVariance': focus['laplacianVariance'],
+        'tenengradMean': focus['tenengradMean'],
         'exposureScore': exposure['exposureScore'],
         'exposureStatus': exposure['exposureStatus'],
         'brightnessMean': exposure['brightnessMean'],
         'contrastStd': exposure['contrastStd'],
+        'dynamicRangeSpan': exposure['dynamicRangeSpan'],
         'highlightClipPct': exposure['highlightClipPct'],
         'shadowClipPct': exposure['shadowClipPct'],
+        'suggestedEvShift': exposure['suggestedEvShift'],
+        'histogram': exposure['histogram'],
         'noiseLevel': noise_level,
         'noiseScore': noise_score,
         'colorScore': colors['colorScore'],
@@ -742,9 +1080,12 @@ def analyze_image_bytes(
         'resolutionScore': resolution_score,
         'colorfulnessScore': colors['colorfulnessScore'],
         'colorTemperature': colors['colorTemperature'],
+        'kelvinEstimate': colors['kelvinEstimate'],
+        'colorHarmony': colors['colorHarmony'],
         'overallColor': colors['overallColor'],
         'subjectColor': colors['subjectColor'],
         'backgroundColor': colors['backgroundColor'],
+        'accentColor': colors['accentColor'],
         'colorWheel': colors['colorWheel'],
         'dominantColors': colors['dominantColors'],
         'whiteBackgroundPct': white_bg_pct,
@@ -762,11 +1103,7 @@ def analyze_image_bytes(
 
 
 def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -> int:
-    """Cluster near-duplicate images via Union-Find on dHash Hamming distance.
-
-    Marks the highest-scoring (tie-broken by sharpness) image in each cluster as
-    `isBestInGroup = True` and flags other copies with `near_duplicate` + culling advice.
-    """
+    """Cluster near-duplicate images via Union-Find on dHash Hamming distance."""
     valid_indices = [i for i, item in enumerate(items) if item.get('status') == 'ok' and item.get('perceptualHash')]
     n = len(valid_indices)
     if n < 2:
@@ -807,8 +1144,12 @@ def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -
             key=lambda idx: (items[idx].get('overallScore', 0.0), items[idx].get('sharpnessScore', 0.0)),
         )
         best_url = items[best_idx].get('url', '')
+        best_score = items[best_idx].get('overallScore', 0.0)
         for idx in members:
             items[idx]['duplicateGroupId'] = group_id
+            dist = hamming_distance(items[idx]['perceptualHash'], items[best_idx]['perceptualHash'])
+            similarity_pct = round((64 - dist) / 64.0 * 100.0, 1)
+            items[idx]['duplicateSimilarityPct'] = similarity_pct
             if idx == best_idx:
                 items[idx]['isBestInGroup'] = True
             else:
@@ -818,10 +1159,10 @@ def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -
                 if items[idx]['verdict'] == 'keep':
                     items[idx]['verdict'] = 'review'
                 recs = items[idx].setdefault('recommendations', [])
-                if recs == ['Ready to publish — crisp focus, balanced exposure, clean noise floor, and solid framing.']:
-                    recs.clear()
+                recs[:] = [r for r in recs if not r.startswith('Studio keeper')]
+                delta = round(best_score - float(items[idx].get('overallScore') or 0.0), 1)
                 recs.append(
-                    f'Near-duplicate in burst {group_id} — safe to cull and keep the sharper ★ Best in Group shot ({best_url}).'
+                    f'Burst duplicate in {group_id} ({similarity_pct}% visual match, -{delta} pts vs ★ Best Shot {best_url}) — safe to cull.'
                 )
 
     return group_counter

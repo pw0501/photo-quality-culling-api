@@ -3,16 +3,18 @@
     "fields": {},
     "views": {
         "overview": {
-            "title": "Photo Quality Overview",
+            "title": "Photo Quality Studio Overview",
             "transformation": {
                 "fields": [
                     "url",
                     "status",
                     "verdict",
+                    "qualityGrade",
                     "overallScore",
                     "sharpnessScore",
-                    "isBlurry",
+                    "focusDiagnosis",
                     "exposureStatus",
+                    "colorHarmony",
                     "width",
                     "height",
                     "cameraModel",
@@ -37,6 +39,10 @@
                         "label": "Verdict",
                         "format": "text"
                     },
+                    "qualityGrade": {
+                        "label": "Grade",
+                        "format": "text"
+                    },
                     "overallScore": {
                         "label": "Score (0-100)",
                         "format": "number"
@@ -45,12 +51,16 @@
                         "label": "Sharpness",
                         "format": "number"
                     },
-                    "isBlurry": {
-                        "label": "Blurry?",
-                        "format": "boolean"
+                    "focusDiagnosis": {
+                        "label": "Focus Diagnosis",
+                        "format": "text"
                     },
                     "exposureStatus": {
                         "label": "Exposure",
+                        "format": "text"
+                    },
+                    "colorHarmony": {
+                        "label": "Color Harmony",
                         "format": "text"
                     },
                     "width": {
@@ -70,11 +80,11 @@
                         "format": "array"
                     },
                     "duplicateGroupId": {
-                        "label": "Dup Group",
+                        "label": "Burst Group",
                         "format": "text"
                     },
                     "isBestInGroup": {
-                        "label": "Best in Group",
+                        "label": "Best in Burst",
                         "format": "boolean"
                     },
                     "error": {

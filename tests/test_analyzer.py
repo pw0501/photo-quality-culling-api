@@ -1,4 +1,4 @@
-"""Unit and integration tests for Photo Quality, Blur, EXIF & Exposure Analyzer."""
+"""Unit and integration tests for Photo Quality, Blur, EXIF & Exposure Studio Analyzer."""
 
 from __future__ import annotations
 
@@ -42,20 +42,25 @@ def test_example_images_quality_and_duplicates() -> None:
     assert sharp['isBlurry'] is False
     assert sharp['exposureStatus'] == 'well_exposed'
     assert sharp['verdict'] == 'keep'
+    assert sharp['qualityGrade'] in {'A+', 'A'}
+    assert sharp['cameraModel'] == 'ILCE-7M4'
     assert len(sharp['dominantColors']) == 5
-    assert sharp['noiseScore'] is not None
-    assert sharp['colorScore'] is not None
-    assert sharp['compositionScore'] is not None
-    assert sharp['resolutionScore'] is not None
-    assert len(sharp['recommendations']) >= 1
+    assert sharp['subjectColor'] is not None
+    assert sharp['accentColor'] is not None
+    assert sharp['histogram'] is not None
+    assert len(sharp['histogram']['luma']) == 24
+    assert sharp['lightroomRecipe'] is not None
 
+    # Bottleneck calibration: blurry and severely overexposed shots must be rejected with < 50 overallScore
     assert blurry['isBlurry'] is True
     assert 'blurry' in blurry['issues']
-    assert blurry['sharpnessScore'] < sharp['sharpnessScore']
+    assert blurry['overallScore'] < 50.0
     assert blurry['verdict'] == 'reject'
 
     assert over['exposureStatus'] == 'overexposed'
     assert 'overexposed' in over['issues']
+    assert over['overallScore'] < 50.0
+    assert over['verdict'] == 'reject'
 
     assert dup_groups >= 1
     assert sharp['duplicateGroupId'] is not None
@@ -68,15 +73,16 @@ def test_example_images_quality_and_duplicates() -> None:
         'mode': 'general',
         'totalRequested': 4,
         'keptCount': 1,
-        'reviewCount': 2,
-        'rejectedCount': 1,
+        'reviewCount': 1,
+        'rejectedCount': 2,
         'duplicateGroupsCount': dup_groups,
-        'averageOverallScore': 76.3,
+        'averageOverallScore': 63.0,
+        'keepUrls': [sharp['url']],
     }
     html_out = build_html_report(results, summary, thumbnails=thumbs)
-    assert 'Photo Quality &amp; Culling Audit Report' in html_out
+    assert 'Photo Quality &amp; Culling Studio' in html_out
     assert 'data:image/jpeg;base64,' in html_out
-    assert 'Improvement Recommendations' in html_out
+    assert 'hist-svg' in html_out
 
 
 def test_ecommerce_white_background_and_resolution() -> None:
