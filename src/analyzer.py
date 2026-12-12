@@ -1,4 +1,4 @@
-"""Pure NumPy + Pillow image quality, sharpness, exposure, color & duplicate analysis engine."""
+"""Pure NumPy + Pillow image quality, EXIF, sharpness, exposure, color & duplicate analysis engine."""
 
 from __future__ import annotations
 
@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from PIL import Image, ImageFilter, ImageOps
+from PIL import ExifTags, Image, ImageFilter, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 100_000_000  # Prevent decompression bombs (~100MP max)
+
+_EXIF_IFD_TAG = 0x8769
+_GPS_IFD_TAG = 0x8825
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,115 @@ class AuditConfig:
         return 35.0
 
 
+def _to_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        if isinstance(value, tuple) and len(value) == 2 and value[1]:
+            return float(value[0]) / float(value[1])
+        return float(value)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _clean_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        text = value.decode('utf-8', errors='ignore')
+    else:
+        text = str(value)
+    text = text.replace('\x00', '').strip()
+    return text or None
+
+
+def _dms_to_decimal(dms: Any, ref: str | None) -> float | None:
+    if not dms or not isinstance(dms, (tuple, list)) or len(dms) < 3:
+        return None
+    d = _to_float(dms[0])
+    m = _to_float(dms[1])
+    s = _to_float(dms[2])
+    if d is None or m is None or s is None:
+        return None
+    dec = d + (m / 60.0) + (s / 3600.0)
+    if ref and str(ref).upper() in {'S', 'W'}:
+        dec = -abs(dec)
+    return round(dec, 6)
+
+
+def _format_shutter(exposure_val: Any) -> str | None:
+    sec = _to_float(exposure_val)
+    if sec is None or sec <= 0:
+        return None
+    if sec >= 1.0:
+        return f'{sec:.1f}s'
+    denom = round(1.0 / sec)
+    return f'1/{denom}s' if denom > 0 else f'{sec:.4f}s'
+
+
+def _extract_exif(raw_img: Image.Image) -> dict[str, Any]:
+    """Extract key camera, lens, exposure, date, and GPS EXIF fields safely."""
+    out: dict[str, Any] = {
+        'cameraMake': None,
+        'cameraModel': None,
+        'lensModel': None,
+        'iso': None,
+        'fNumber': None,
+        'shutterSpeed': None,
+        'focalLengthMm': None,
+        'dateTaken': None,
+        'hasGps': False,
+        'gpsLatitude': None,
+        'gpsLongitude': None,
+    }
+    try:
+        exif = raw_img.getexif()
+        if not exif:
+            return out
+
+        base_map = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
+        out['cameraMake'] = _clean_str(base_map.get('Make'))
+        out['cameraModel'] = _clean_str(base_map.get('Model'))
+        out['dateTaken'] = _clean_str(base_map.get('DateTime'))
+
+        exif_ifd = exif.get_ifd(_EXIF_IFD_TAG) or {}
+        if exif_ifd:
+            sub_map = {ExifTags.TAGS.get(k, k): v for k, v in exif_ifd.items()}
+            out['lensModel'] = _clean_str(sub_map.get('LensModel'))
+            date_orig = _clean_str(sub_map.get('DateTimeOriginal'))
+            if date_orig:
+                out['dateTaken'] = date_orig
+
+            iso_raw = sub_map.get('ISOSpeedRatings') or sub_map.get('PhotographicSensitivity')
+            if isinstance(iso_raw, (tuple, list)) and iso_raw:
+                iso_raw = iso_raw[0]
+            iso_val = _to_float(iso_raw)
+            out['iso'] = int(round(iso_val)) if iso_val is not None else None
+
+            fnum = _to_float(sub_map.get('FNumber'))
+            out['fNumber'] = round(fnum, 2) if fnum is not None else None
+
+            out['shutterSpeed'] = _format_shutter(sub_map.get('ExposureTime'))
+
+            fl = _to_float(sub_map.get('FocalLength'))
+            out['focalLengthMm'] = round(fl, 1) if fl is not None else None
+
+        gps_ifd = exif.get_ifd(_GPS_IFD_TAG) or {}
+        if gps_ifd:
+            gps_map = {ExifTags.GPSTAGS.get(k, k): v for k, v in gps_ifd.items()}
+            lat = _dms_to_decimal(gps_map.get('GPSLatitude'), _clean_str(gps_map.get('GPSLatitudeRef')))
+            lon = _dms_to_decimal(gps_map.get('GPSLongitude'), _clean_str(gps_map.get('GPSLongitudeRef')))
+            if lat is not None and lon is not None:
+                out['hasGps'] = True
+                out['gpsLatitude'] = lat
+                out['gpsLongitude'] = lon
+    except Exception:
+        # Malformed EXIF should never fail image quality analysis
+        pass
+
+    return out
+
+
 def _resize_for_analysis(img: Image.Image, max_side: int = 1024) -> Image.Image:
     w, h = img.size
     if max(w, h) <= max_side:
@@ -64,7 +176,6 @@ def _compute_sharpness(gray: np.ndarray) -> tuple[float, float, float]:
     """Compute resolution-normalized sharpness using Laplacian variance and Sobel gradient."""
     g = gray.astype(np.float32)
 
-    # 3x3 discrete Laplacian: [0, 1, 0; 1, -4, 1; 0, 1, 0]
     lap = (
         g[:-2, 1:-1]
         + g[2:, 1:-1]
@@ -74,7 +185,6 @@ def _compute_sharpness(gray: np.ndarray) -> tuple[float, float, float]:
     )
     lap_var = float(np.var(lap))
 
-    # Sobel gradients (Tenengrad)
     gx = (
         -g[:-2, :-2] + g[:-2, 2:]
         - 2.0 * g[1:-1, :-2] + 2.0 * g[1:-1, 2:]
@@ -87,9 +197,6 @@ def _compute_sharpness(gray: np.ndarray) -> tuple[float, float, float]:
     grad_mag = np.sqrt(gx * gx + gy * gy)
     tenengrad_mean = float(np.mean(grad_mag))
 
-    # Calibrated logarithmic mapping to 0-100:
-    # Heavily blurred images typically have lap_var < 25 and tenengrad < 15.
-    # Crisp photos typically have lap_var 200-2000+ and tenengrad 35-150+.
     lap_norm = min(100.0, (math.log1p(lap_var) / math.log1p(1800.0)) * 100.0)
     ten_norm = min(100.0, (math.log1p(tenengrad_mean) / math.log1p(140.0)) * 100.0)
     score = round(0.6 * lap_norm + 0.4 * ten_norm, 1)
@@ -106,7 +213,6 @@ def _compute_exposure(gray: np.ndarray) -> dict[str, Any]:
     highlight_clip_pct = float(np.sum(g >= 250.0) / total * 100.0)
     shadow_clip_pct = float(np.sum(g <= 5.0) / total * 100.0)
 
-    # Ideal midtone mean is roughly 90-170, ideal contrast std is roughly 35-75
     brightness_penalty = 0.0
     if mean_b < 70.0:
         brightness_penalty = min(55.0, (70.0 - mean_b) * 1.1)
@@ -150,11 +256,9 @@ def _compute_noise(gray_img: Image.Image, gray_arr: np.ndarray) -> float:
     med_arr = np.asarray(med_img, dtype=np.float32)
     residual = np.abs(gray_arr.astype(np.float32) - med_arr)
 
-    # Focus on the lower 60% of residuals (excluding strong real edges)
     p60 = float(np.percentile(residual, 60))
     flat_mask = residual <= max(p60, 1.0)
     sigma = float(np.mean(residual[flat_mask])) * 1.4826 if np.any(flat_mask) else 0.0
-    # Normalize: sigma ~0 -> 0, sigma >= 18 -> 100
     return round(min(100.0, (sigma / 18.0) * 100.0), 1)
 
 
@@ -170,7 +274,6 @@ def _compute_color_metrics(rgb_img: Image.Image, extract_colors: bool) -> dict[s
     mean_root = math.sqrt(float(np.mean(rg)) ** 2 + float(np.mean(yb)) ** 2)
     colorfulness = round(std_root + 0.3 * mean_root, 1)
 
-    # Color temperature estimate from midtone R-B bias
     luma = 0.299 * r + 0.587 * g + 0.114 * b
     mid_mask = (luma >= 40.0) & (luma <= 220.0)
     if np.any(mid_mask):
@@ -252,6 +355,7 @@ def analyze_image_bytes(
     file_size_bytes = len(image_bytes)
     with Image.open(io.BytesIO(image_bytes)) as raw_img:
         img_format = (raw_img.format or 'UNKNOWN').upper()
+        exif_data = _extract_exif(raw_img)
         img = ImageOps.exif_transpose(raw_img)
         width, height = img.size
         rgb_img = img.convert('RGB')
@@ -277,7 +381,6 @@ def analyze_image_bytes(
     white_bg_pct, is_white_bg = _compute_white_background(analysis_rgb_arr)
     dhash = _compute_dhash(analysis_gray_img)
 
-    # Identify issues based on mode
     issues: list[str] = []
     is_blurry = sharpness_score < config.blur_threshold
     if is_blurry:
@@ -297,7 +400,6 @@ def analyze_image_bytes(
     if config.mode == 'ecommerce' and not is_white_bg:
         issues.append('non_white_background')
 
-    # Composite overall score (0-100)
     noise_score = max(0.0, 100.0 - noise_level)
     overall_score = 0.50 * sharpness_score + 0.35 * exposure['exposureScore'] + 0.15 * noise_score
     if 'low_resolution' in issues:
@@ -306,14 +408,13 @@ def analyze_image_bytes(
         overall_score -= 15.0
     overall_score = round(max(0.0, min(100.0, overall_score)), 1)
 
-    # Verdict logic
     hard_reject_issues = {'blurry', 'overexposed', 'underexposed'}
     if config.mode == 'ecommerce':
         hard_reject_issues.add('low_resolution')
 
-    if overall_score < 45.0 or (len(hard_reject_issues.intersection(issues)) >= 2):
+    if overall_score < 48.0 or (len(hard_reject_issues.intersection(issues)) >= 2):
         verdict = 'reject'
-    elif is_blurry and sharpness_score < config.blur_threshold - 10.0:
+    elif is_blurry and sharpness_score < (config.blur_threshold - 4.0):
         verdict = 'reject'
     elif issues or overall_score < 68.0:
         verdict = 'review'
@@ -352,6 +453,7 @@ def analyze_image_bytes(
         'perceptualHash': dhash,
         'duplicateGroupId': None,
         'isBestInGroup': True,
+        **exif_data,
         'error': None,
     }
 
