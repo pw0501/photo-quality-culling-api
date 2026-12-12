@@ -15,6 +15,7 @@
                     "exposureStatus",
                     "width",
                     "height",
+                    "cameraModel",
                     "issues",
                     "duplicateGroupId",
                     "isBestInGroup",
@@ -59,6 +60,10 @@
                     "height": {
                         "label": "Height",
                         "format": "number"
+                    },
+                    "cameraModel": {
+                        "label": "Camera",
+                        "format": "text"
                     },
                     "issues": {
                         "label": "Issues",
