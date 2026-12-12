@@ -1,4 +1,4 @@
-"""Unit and integration tests for Photo Quality, Blur & Exposure Analyzer."""
+"""Unit and integration tests for Photo Quality, Blur, EXIF & Exposure Analyzer."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from src.analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
+from src.report import build_html_report
 from src.samples import generate_example_images
 
 
@@ -37,18 +38,17 @@ def test_example_images_quality_and_duplicates() -> None:
     assert sharp['exposureStatus'] == 'well_exposed'
     assert sharp['verdict'] == 'keep'
     assert len(sharp['dominantColors']) == 5
+    assert 'cameraModel' in sharp
+    assert sharp['hasGps'] is False
 
-    # Blurry image must be flagged as blurry and score significantly lower than sharp
     assert blurry['isBlurry'] is True
     assert 'blurry' in blurry['issues']
     assert blurry['sharpnessScore'] < sharp['sharpnessScore']
     assert blurry['verdict'] == 'reject'
 
-    # Overexposed image must be flagged
     assert over['exposureStatus'] == 'overexposed'
     assert 'overexposed' in over['issues']
 
-    # Sharp and burst-soft should be clustered as near-duplicates with sharp chosen as best
     assert dup_groups >= 1
     assert sharp['duplicateGroupId'] is not None
     assert sharp['duplicateGroupId'] == burst['duplicateGroupId']
@@ -56,9 +56,22 @@ def test_example_images_quality_and_duplicates() -> None:
     assert burst['isBestInGroup'] is False
     assert 'near_duplicate' in burst['issues']
 
+    # Verify HTML visual report renders cleanly
+    summary = {
+        'mode': 'general',
+        'totalRequested': 4,
+        'keptCount': 1,
+        'reviewCount': 2,
+        'rejectedCount': 1,
+        'duplicateGroupsCount': dup_groups,
+        'averageOverallScore': 76.3,
+    }
+    html_out = build_html_report(results, summary)
+    assert 'Photo Quality &amp; Culling Audit Report' in html_out
+    assert 'example://sharp-well-exposed.jpg' in html_out
+
 
 def test_ecommerce_white_background_and_resolution() -> None:
-    # Product centered on pure white background, 1200x1200
     img = Image.new('RGB', (1200, 1200), (255, 255, 255))
     draw = ImageDraw.Draw(img)
     for step in range(300, 900, 40):
@@ -73,7 +86,6 @@ def test_ecommerce_white_background_and_resolution() -> None:
     assert 'non_white_background' not in res['issues']
     assert 'low_resolution' not in res['issues']
 
-    # Now test a small dark image in ecommerce mode -> fails both resolution and white BG
     small_dark = Image.new('RGB', (400, 400), (15, 15, 15))
     raw_dark = _to_jpeg_bytes(small_dark)
     res_dark = analyze_image_bytes(raw_dark, 'test://small-dark.jpg', ecom_cfg)
