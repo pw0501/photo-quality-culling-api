@@ -1,0 +1,167 @@
+"""Offline integration checks using real image bytes and a simulated PPE account."""
+import asyncio
+import io
+import json
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src import catalog, main
+from src.samples import generate_example_images
+
+
+@pytest.fixture(scope='module')
+def photos():
+    return [data for _, data in generate_example_images()]
+
+
+class Run:
+    def __init__(self, data, budget=None):
+        self.data = data
+        self.budget = budget
+        self.rows = []
+        self.events = []
+        self.store = {}
+        self.prices = {'image-analyzed': 0.002}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def get_input(self):
+        return self.data
+
+    def get_charging_manager(self):
+        return self
+
+    def get_pricing_info(self):
+        return SimpleNamespace(is_pay_per_event=True, per_event_prices=self.prices)
+
+    def is_at_home(self):
+        return True
+
+    def calculate_max_event_charge_count_within_limit(self, name):
+        assert name == 'image-analyzed'
+        return self.budget
+
+    async def push_data(self, items, charged_event_name=None):
+        self.rows.extend(items)
+        if charged_event_name:
+            self.events.extend([charged_event_name] * len(items))
+        return SimpleNamespace(charged_count=len(items) if charged_event_name else 0)
+
+    async def set_value(self, key, value, **kwargs):
+        self.store[key] = value
+
+    log = SimpleNamespace(info=lambda *args: None)
+
+
+@pytest.fixture
+def execute(monkeypatch, photos):
+    async def download(client, url):
+        index = url.split('/')[-1]
+        if index == 'bad':
+            return b'unreadable'
+        if index == 'batch.zip':
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, 'w') as z:
+                for i, data in enumerate([b'bad', photos[1], photos[0]]):
+                    z.writestr(f'folder/{i}.jpg', data)
+            return archive.getvalue()
+        return photos[int(index)]
+
+    monkeypatch.setattr(main, '_download_bytes', download)
+
+    def run(data, budget=None, double=False):
+        actor = Run(data, budget)
+        if double:
+            actor.prices['apify-default-dataset-item'] = 0.001
+        monkeypatch.setattr(main, 'Actor', actor)
+        asyncio.run(main.main())
+        assert actor.store['SUMMARY']['chargedImageCount'] == len(actor.events)
+        return actor
+    return run
+
+
+def test_empty_input_and_no_charge_demo(execute):
+    with pytest.raises(ValueError):
+        execute({})
+    demo = execute({'imageUrls': ['example']})
+    assert len(demo.rows) == 4 and not demo.events
+    assert demo.store['SUMMARY']['demo'] and 'REPORT.html' in demo.store
+    assert demo.store['SUMMARY']['keepUrls'] == []
+
+
+def test_examples_ignored_with_real_input_and_errors_free(execute):
+    run = execute({'imageUrls': ['example', 'https://test/0', 'https://test/bad'], 'generateReport': False})
+    assert len(run.rows) == 2 and run.events == ['image-analyzed']
+    assert run.store['SUMMARY']['keepUrls'] == ['https://test/0']
+    assert run.store['SUMMARY']['errorCount'] == 1
+    assert 'REPORT.html' not in run.store
+
+
+def test_guard_against_automatic_charges(execute):
+    with pytest.raises(ValueError, match='automatic Dataset'):
+        execute({'imageUrls': ['https://test/0']}, double=True)
+
+
+def test_zip_limit_no_unpublished_winner(execute):
+    run = execute({'uploadedFiles': ['https://test/batch.zip']}, budget=1)
+    summary = run.store['SUMMARY']
+    assert summary['partial'] and summary['stopReason'] == 'budget_limit'
+    assert summary['skippedArchiveImageCount'] == 1 and summary['errorCount'] == 1
+    assert summary['keptCount'] == 1 and summary['keepUrls'] == []
+    assert run.rows[0]['archivePath'] == 'folder/1.jpg'
+    assert run.rows[0]['duplicateGroupId'] is None
+    assert len(run.events) == 1
+    assert 'Partial run' in run.store['REPORT.html']
+
+
+def test_zero_budget_stops_before_download(execute):
+    run = execute({'imageUrls': ['https://test/0']}, budget=0)
+    assert not run.events and not run.rows
+    assert run.store['SUMMARY']['unprocessedSourceCount'] == 1
+
+
+def test_sku_ranking_does_not_cross_variant_or_pick_reject(execute):
+    run = execute({'products': [
+        {'sku': 'A', 'variantId': 'red', 'imageUrls': ['https://test/1', 'https://test/0']},
+        {'sku': 'A', 'variantId': 'blue', 'imageUrl': 'https://test/0'},
+        {'sku': 'B', 'imageUrl': 'https://test/2'},
+    ], 'duplicateThreshold': 0})
+    red, blue, rejected = run.store['SUMMARY']['products']
+    assert red['suggestedMainUrl'] == blue['suggestedMainUrl'] == 'https://test/0'
+    assert run.rows[2]['duplicateGroupId'] is None
+    assert run.rows[1]['productRank'] == run.rows[2]['productRank'] == 1
+    assert rejected['suggestedMainUrl'] is None and rejected['needsReview']
+    assert 'blurry' in rejected['reviewReasons']
+
+
+def test_dataset_and_spreadsheet_rows(monkeypatch):
+    async def items(**kwargs):
+        yield {'sku': 'A', 'imageUrls': ['https://test/1']}
+
+    async def open_dataset(id):
+        assert id == 'catalog'
+        return SimpleNamespace(iterate_items=items)
+
+    monkeypatch.setattr(catalog, 'Actor', SimpleNamespace(open_dataset=open_dataset))
+    data = {'imageUrls': ['example'], 'datasetId': 'catalog',
+            'productCsv': 'sku\tvariantId\timageUrl\nB\tRed\thttps://test/0'}
+    sources = asyncio.run(catalog.input_sources(data))
+    assert [(s.sku, s.variant) for s in sources] == [('B', 'Red'), ('A', None)]
+
+
+def test_output_schema_and_input_defaults():
+    root = Path(__file__).resolve().parents[1] / '.actor'
+    actor = json.loads((root / 'actor.json').read_text(encoding='utf8'))
+    schema = json.loads((root / actor['output']).read_text(encoding='utf8'))
+    assert schema['actorOutputSchemaVersion'] == 1
+    assert set(schema['properties']) == {'images', 'summary', 'report'}
+    args = json.loads((root / actor['input']).read_text(encoding='utf8'))['properties']
+    assert not args['includeGps']['default']
+    assert args['duplicateThreshold']['minimum'] == 0

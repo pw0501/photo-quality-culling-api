@@ -97,6 +97,9 @@ def test_ecommerce_white_background_and_resolution() -> None:
     assert isinstance(res, dict)
 
     assert res['isWhiteBackground'] is True
+    assert res['verdict'] == 'keep'
+    assert res['exposureScope'] == 'non_white_pixels'
+    assert res['exposureStatus'] == 'well_exposed'
     assert res['whiteBackgroundPct'] >= 95.0
     assert 'non_white_background' not in res['issues']
     assert 'low_resolution' not in res['issues']
@@ -124,3 +127,24 @@ def test_color_temperature_detection() -> None:
 
     assert warm_res['colorTemperature'] == 'warm'
     assert cool_res['colorTemperature'] == 'cool'
+
+
+def test_colorways_with_identical_grayscale_hash_are_not_duplicates() -> None:
+    rows = []
+    for color in [(25, 70, 180), (180, 32, 40), (20, 140, 70)]:
+        img = Image.new('RGB', (1200, 1200), 'white')
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle([220, 60, 980, 1140], radius=45, fill=color, outline=(20, 20, 20), width=6)
+        for y in range(155, 1060, 30):
+            draw.line([250, y, 950, y], fill=(100, 100, 100), width=2)
+        rows.append(analyze_image_bytes(_to_jpeg_bytes(img), str(color), AuditConfig(mode='ecommerce')))
+    assert len({r['perceptualHash'] for r in rows}) == 1
+    assert annotate_duplicate_groups(rows) == 0
+    assert all('overexposed' not in r['issues'] for r in rows)
+
+
+def test_blank_white_does_not_pass() -> None:
+    raw = _to_jpeg_bytes(Image.new('RGB', (1200, 1200), 'white'))
+    result = analyze_image_bytes(raw, 'empty.jpg', AuditConfig(mode='ecommerce'))
+    assert result['verdict'] == 'review'
+    assert 'uncertain_foreground' in result['issues']
