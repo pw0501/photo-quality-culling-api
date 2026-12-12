@@ -1,24 +1,36 @@
-# Photo Quality, Blur & Exposure Analyzer (Bulk Image Audit & Culling API)
+# Photo Quality, Blur, EXIF & Exposure Analyzer (Bulk Image Audit & Culling API)
 
-Automatically audit and cull batches of photos in seconds. Detect **blurry or out-of-focus shots**, **overexposed/underexposed images**, **sensor noise**, **dominant color palettes**, **e-commerce pure-white background compliance**, and **near-duplicate burst shots** — returning flat, deterministic JSON ready for photography workflows, e-commerce QA pipelines, n8n/Make/Zapier automations, and AI Agents (via **Apify MCP**).
+Audit and cull hundreds of photos automatically in seconds — with **zero external AI API latency**.
+
+Detect **blurry / out-of-focus shots**, **overexposed & underexposed photos**, **sensor noise**, **dominant hex color palettes**, **camera EXIF & GPS metadata**, **e-commerce pure-white background compliance**, and **near-duplicate burst clusters** — plus get an interactive **`REPORT.html` visual dashboard** and ready-to-use `keepUrls` / `rejectUrls` lists for **n8n, Make, Zapier, Python, and AI Agents (Apify MCP)**.
 
 ---
 
-## Why Use This Actor?
+## Key Capabilities
 
-- **Zero External API Dependencies**: Pure, deterministic computer-vision math (`NumPy` + `Pillow`) running locally inside the Apify container. Fast, private, and never breaks from third-party rate limits.
-- **Automated Photo Culling**: Every image receives a calibrated `overallScore` (`0–100`), machine-readable `issues` flags, and a clear `verdict` (`keep`, `review`, or `reject`).
-- **Near-Duplicate Burst Grouping**: Uses 64-bit perceptual hashing (`dHash`) to cluster similar burst photos and automatically flags the sharpest, highest-scoring shot as `isBestInGroup: true`.
-- **E-Commerce Marketplace QA Mode**: Switch `mode` to `ecommerce` to enforce minimum `1000×1000` resolution and pure-white border background checks (`whiteBackgroundPct` / `isWhiteBackground`) for Amazon, Shopify, and marketplace listings.
-- **Fair Pay-Per-Event Pricing**: You are only charged for successfully analyzed images (`image-analyzed`). Broken URLs or unreadable files are never charged.
+| Feature | What You Get |
+| :--- | :--- |
+| **Blur & Sharpness Detection** | Resolution-normalized `sharpnessScore` (`0–100`), `isBlurry`, Laplacian variance & Tenengrad gradient |
+| **Exposure & Dynamic Range** | `exposureScore`, `exposureStatus` (`well_exposed` / `overexposed` / `underexposed` / `low_contrast`), highlight & shadow clipping % |
+| **Near-Duplicate Burst Culling** | 64-bit `dHash` clustering (`duplicateGroupId`) that automatically picks the sharpest shot (`isBestInGroup: true`) |
+| **Camera EXIF & GPS** | `cameraMake`, `cameraModel`, `lensModel`, `iso`, `fNumber`, `shutterSpeed`, `focalLengthMm`, `dateTaken`, `hasGps`, `gpsLatitude`, `gpsLongitude` |
+| **E-Commerce Marketplace QA** | Pure-white border check (`whiteBackgroundPct`, `isWhiteBackground`) + `1000×1000` minimum resolution enforcement |
+| **Color Palette & Temperature** | Top 5 dominant hex colors with percentages, colorfulness score, and `warm` / `neutral` / `cool` tone |
+| **Interactive Visual Report** | Self-contained **`REPORT.html`** saved to Key-Value Store with KPI cards, color swatches & filter buttons |
+| **Workflow-Ready Summary** | `SUMMARY` JSON with pre-sorted `keepUrls`, `reviewUrls`, `rejectUrls`, and `bestInDuplicateGroupUrls` |
 
 ---
 
 ## 30-Second Quickstart
 
-Leave `imageUrls` as `["example"]` (the default) and click **Start**. The Actor runs 4 built-in sample photos (sharp, near-duplicate burst, blurry, and overexposed) and outputs a complete audit in ~2 seconds.
+Leave `imageUrls` as `["example"]` (the default) and click **Start**. The Actor audits 4 built-in sample photos in **~4 seconds** and outputs:
+1. **Dataset**: One structured JSON/CSV row per image.
+2. **Key-Value Store → `REPORT.html`**: Interactive visual quality report (open directly in browser).
+3. **Key-Value Store → `SUMMARY`**: Batch KPIs + ready-to-use `keepUrls` / `rejectUrls` arrays.
 
-### Example Input
+---
+
+## Example Input
 
 ```json
 {
@@ -34,14 +46,24 @@ Leave `imageUrls` as `["example"]` (the default) and click **Start**. The Actor 
 }
 ```
 
-### Example Output Item
+### Audit Modes
+
+| Mode | Blur Threshold | Default Min Resolution | White Background Check |
+| :--- | :--- | :--- | :--- |
+| `general` | `sharpnessScore < 35` | None (customizable) | Reported only |
+| `ecommerce` | `sharpnessScore < 42` | `1000 × 1000 px` | Enforced (`>= 85%` border white) |
+| `strict` | `sharpnessScore < 48` | `1920 × 1080 px` | Reported only |
+
+---
+
+## Example Output (Dataset Item)
 
 ```json
 {
   "url": "example://sharp-well-exposed.jpg",
   "status": "ok",
   "verdict": "keep",
-  "overallScore": 87.4,
+  "overallScore": 95.6,
   "issues": [],
   "width": 1200,
   "height": 800,
@@ -49,19 +71,11 @@ Leave `imageUrls` as `["example"]` (the default) and click **Start**. The Actor 
   "aspectRatio": 1.5,
   "orientation": "landscape",
   "format": "JPEG",
-  "fileSizeBytes": 142310,
-  "sharpnessScore": 78.2,
+  "sharpnessScore": 91.5,
   "isBlurry": false,
-  "laplacianVariance": 612.4,
-  "tenengradMean": 54.8,
   "exposureScore": 100.0,
   "exposureStatus": "well_exposed",
-  "brightnessMean": 124.6,
-  "contrastStd": 52.3,
-  "highlightClipPct": 0.12,
-  "shadowClipPct": 0.0,
-  "noiseLevel": 5.2,
-  "colorfulnessScore": 48.7,
+  "noiseLevel": 4.8,
   "colorTemperature": "neutral",
   "dominantColors": [
     { "hex": "#4E6884", "percentage": 31.4 },
@@ -72,34 +86,28 @@ Leave `imageUrls` as `["example"]` (the default) and click **Start**. The Actor 
   "perceptualHash": "9a3c4d6e7120b8f1",
   "duplicateGroupId": "dup-001",
   "isBestInGroup": true,
+  "cameraMake": "Sony",
+  "cameraModel": "ILCE-7M4",
+  "lensModel": "FE 35mm F1.4 GM",
+  "iso": 100,
+  "fNumber": 2.8,
+  "shutterSpeed": "1/500s",
+  "focalLengthMm": 35.0,
+  "dateTaken": "2026:10:15 14:22:08",
+  "hasGps": false,
   "error": null
 }
 ```
 
-A batch-level `SUMMARY` object (`keptCount`, `reviewCount`, `rejectedCount`, `duplicateGroupsCount`, `averageOverallScore`) is also saved to the default Key-Value Store.
-
 ---
 
-## Use Cases
+## Use Cases & Integrations
 
-- **Photographers & Studios**: Automatically filter out blurry, misfocused, and redundant burst photos before editing.
-- **E-Commerce & Marketplaces**: Audit supplier or UGC product photos for resolution, sharpness, lighting, and white-background compliance before publishing.
-- **AI Agents & Content Pipelines (MCP)**: Connect via Apify MCP so your AI agent can inspect generated or scraped images and reject low-quality visuals automatically.
-- **Real Estate & Automotive Listings**: Flag dark, overexposed, or shaky listing photos in bulk.
+- **Photographers & Studios**: Cull 500+ burst shots down to the sharpest, best-exposed keepers automatically.
+- **E-Commerce & Marketplaces (Amazon / Shopify)**: Validate supplier photos for resolution, crispness, lighting, and white background compliance before upload.
+- **n8n / Make / Zapier**: Read `SUMMARY.keepUrls` directly to forward only passing images to your CMS, Slack, or Google Drive.
+- **AI Agents (Apify MCP)**: Let Claude, Cursor, or custom AI agents inspect scraped or AI-generated images and reject blurry or low-quality visuals automatically.
 
----
+### Fair Pay-Per-Event Pricing
 
-## Using with AI Agents (Apify MCP)
-
-Add this Actor to your MCP client via `https://mcp.apify.com` and prompt:
-> *"Audit these 20 product photo URLs in `ecommerce` mode, return only images with `verdict: keep`, and list which ones failed the white-background or sharpness check."*
-
----
-
-## Audit Modes
-
-| Mode | Blur Threshold | Default Min Resolution | White Background Check |
-| :--- | :--- | :--- | :--- |
-| `general` | `sharpnessScore < 35` | None (customizable) | Reported only |
-| `ecommerce` | `sharpnessScore < 42` | `1000 × 1000 px` | Enforced (`>= 85%` border white) |
-| `strict` | `sharpnessScore < 48` | `1920 × 1080 px` | Reported only |
+You are only charged for successfully analyzed images (`image-analyzed`). Broken links or unreadable files are **never charged**.
