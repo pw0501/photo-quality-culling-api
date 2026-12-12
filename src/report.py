@@ -284,7 +284,10 @@ def build_html_report(
         default_lang = 'en'
 
     mode = html.escape(str(summary.get('mode', 'general')).upper())
-    total = int(summary.get('totalRequested', len(items)))
+    total = len(items)
+    partial_notice = ''
+    if summary.get('partial'):
+        partial_notice = '<p role="alert" style="color:#fbbf24">Partial run · 部分結果 · 部分结果 · 一部の結果 — see SUMMARY</p>'
     kept = int(summary.get('keptCount', 0))
     review = int(summary.get('reviewCount', 0))
     rejected = int(summary.get('rejectedCount', 0))
@@ -309,6 +312,11 @@ def build_html_report(
         url = str(item.get('url', ''))
         safe_url = html.escape(url)
         short_name = html.escape(url.rsplit('/', 1)[-1] if '/' in url else url)
+        if item.get('sku'):
+            label = ' / '.join(str(v) for v in (item['sku'], item.get('variantId')) if v)
+            if item.get('productRank'):
+                label += f" · #{item['productRank']}"
+            short_name = html.escape(label) + ' · ' + short_name
         verdict = str(item.get('verdict', 'error'))
         score = item.get('overallScore')
         grade = str(item.get('qualityGrade') or '')
@@ -423,6 +431,7 @@ def build_html_report(
         sort_sharp = float(sharpness) if isinstance(sharpness, (int, float)) else -1.0
         sort_exp = float(exposure) if isinstance(exposure, (int, float)) else -1.0
         search_blob = html.escape(
+            f'{item.get("sku") or ""} {item.get("variantId") or ""} '
             f'{url} {item.get("cameraMake") or ""} {item.get("cameraModel") or ""} '
             f'{item.get("lensModel") or ""} {" ".join(issues_list)} {verdict} {grade}'.lower()
         )
@@ -454,6 +463,9 @@ def build_html_report(
 
         client_items.append(
             {
+                'productRank': item.get('productRank'),
+                'sku': item.get('sku'),
+                'variantId': item.get('variantId'),
                 'url': url,
                 'shortName': url.rsplit('/', 1)[-1] if '/' in url else url,
                 'thumb': thumb_uri or '',
@@ -840,6 +852,7 @@ def build_html_report(
         <span class="mode-pill"><span data-i18n="modeLabel">MODE</span>: {mode}</span>
       </div>
     </header>
+    {partial_notice}
 
     <div class="dist-wrap">
       <div class="dist-head">
@@ -996,8 +1009,8 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ Flat dynamic range (std ${{it.contrastStd}}). Add Contrast +22 and set true black/white anchors.`);
           if (it.issues.includes('high_noise')) tips.push(`✨ High luminance noise (${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}}). Apply AI Denoise ${{r.denoise || 35}}% and lower ISO.`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 Low resolution (${{it.width}}×${{it.height}} px). Re-export from full master or run 2× AI Super-Resolution.`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ Border is ${{it.whiteBackgroundPct}}% pure white (target >= 85%). Mask subject onto #FFFFFF for marketplace QA.`);
-          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ Burst duplicate in ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '% match)' : ''}} — cull and keep ★ Best Shot.`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ Border is ${{it.whiteBackgroundPct}}% near white (target >= 85%). Mask subject onto #FFFFFF for marketplace QA.`);
+          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ Burst duplicate in ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '% match)' : ''}} — compare with ★ Best Shot before removing.`);
           if (!tips.length) tips.push(`✅ Studio Keeper (Grade ${{it.qualityGrade || 'A'}}) — tack-sharp detail, balanced histogram, clean noise floor & rich color harmony.`);
           return tips;
         }}
@@ -1074,8 +1087,8 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ 動態反差偏平（標準差 ${{it.contrastStd}}）。建議對比度 +22 並重新收緊黑場與白場。`);
           if (it.issues.includes('high_noise')) tips.push(`✨ 感光度噪點偏高（${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}}）。建議套用 AI 降噪約 ${{r.denoise || 35}}% 並降低拍攝 ISO。`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 解像度（${{it.width}}×${{it.height}} px）未達標準，建議由原檔重新匯出或使用 2× AI 超解像放大。`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框純白率僅 ${{it.whiteBackgroundPct}}%（電商要求 >= 85%），建議去背並填滿 #FFFFFF 純白底。`);
-          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連拍重複（組別 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——可安心篩走，保留「★ 同組最佳」即可。`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框近白率僅 ${{it.whiteBackgroundPct}}%（電商要求 >= 85%），建議去背並填滿 #FFFFFF 純白底。`);
+          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連拍重複（組別 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——請與同組最佳相片比較後再決定。`);
           if (!tips.length) tips.push(`✅ 專業級精選（評級 ${{it.qualityGrade || 'A'}}）——主體銳利、直方圖曝光均衡、純淨低噪且色彩層次立體。`);
           return tips;
         }}
@@ -1152,8 +1165,8 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ 动态反差偏平（标准差 ${{it.contrastStd}}）。建议对比度 +22 并收紧黑白场。`);
           if (it.issues.includes('high_noise')) tips.push(`✨ 噪点偏高（${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}}）。建议启用 AI 降噪约 ${{r.denoise || 35}}% 并降低 ISO。`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 分辨率（${{it.width}}×${{it.height}} px）低于标准，建议从原片重新导出或 2× 超分放大。`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 边缘纯白率仅 ${{it.whiteBackgroundPct}}%（电商标准 >= 85%），建议抠图填充 #FFFFFF 纯白底。`);
-          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 连拍重复（组别 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——可剔除并保留“★ 同组最佳”。`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 边缘近白率仅 ${{it.whiteBackgroundPct}}%（电商标准 >= 85%），建议抠图填充 #FFFFFF 纯白底。`);
+          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 连拍重复（组别 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——请与同组最佳照片比较后再决定。`);
           if (!tips.length) tips.push(`✅ 专业级精选（评级 ${{it.qualityGrade || 'A'}}）——主体锐利、直方图均衡、低噪纯净且色彩和谐。`);
           return tips;
         }}
@@ -1231,7 +1244,7 @@ def build_html_report(
           if (it.issues.includes('high_noise')) tips.push(`✨ 高感度ノイズ (${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}})。AIノイズ除去 ${{r.denoise || 35}}% を推奨します。`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 解像度不足 (${{it.width}}×${{it.height}} px)。元データから再出力するか2×超解像を適用してください。`);
           if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外周の白背景率 ${{it.whiteBackgroundPct}}% (EC基準 >= 85%)。背景切り抜きで #FFFFFF に統一してください。`);
-          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連写グループ ${{it.duplicateGroupId}} の重複カット${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '%一致)' : ''}}——「★ ベスト」を残して除外可能です。`);
+          if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連写グループ ${{it.duplicateGroupId}} の重複カット${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '%一致)' : ''}}——削除前にベストショットと比較してください。`);
           if (!tips.length) tips.push(`✅ スタジオ採用品質 (評価 ${{it.qualityGrade || 'A'}})——ピント・ヒストグラム・低ノイズ・色彩調和すべて優秀です。`);
           return tips;
         }}
@@ -1391,7 +1404,7 @@ def build_html_report(
     }});
 
     document.getElementById('exportCsvBtn').addEventListener('click', () => {{
-      const cols = ['url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup'];
+      const cols = ['sku','variantId','productRank','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup'];
       const rows = [cols.join(',')];
       REPORT_DATA.items.forEach(it => {{
         rows.push(cols.map(k => JSON.stringify(it[k] ?? '')).join(','));

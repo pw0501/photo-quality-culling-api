@@ -13,8 +13,8 @@ import httpx
 from apify import Actor
 
 from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
+from .catalog import Source, input_sources, rank_products
 from .report import build_html_report
-from .samples import generate_example_images
 
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # 200 MB cap (supports batch .zip archives)
 MAX_SINGLE_IMAGE_BYTES = 50 * 1024 * 1024  # 50 MB cap per image
@@ -43,7 +43,7 @@ async def _download_bytes(client: httpx.AsyncClient, url: str, max_bytes: int = 
 def _display_name_from_url(url: str) -> str:
     """Return a clean filename for Apify uploaded file URLs, or keep full URL for external links."""
     parsed = urlparse(url)
-    if 'api.apify.com' in (parsed.netloc or '') and '/records/' in parsed.path:
+    if parsed.hostname == 'api.apify.com' and '/records/' in parsed.path:
         base = unquote(parsed.path.rsplit('/records/', 1)[-1])
         return base or url
     return url
@@ -56,24 +56,29 @@ def _is_zip_payload(url: str, data: bytes) -> bool:
     return path.endswith('.zip')
 
 
-def _extract_images_from_zip(zip_bytes: bytes, source_label: str) -> list[tuple[str, bytes]]:
-    """Safely extract supported image files from a ZIP archive."""
-    extracted: list[tuple[str, bytes]] = []
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
-            name = info.filename
-            base = os.path.basename(name)
-            if not base or base.startswith('.') or '__MACOSX' in name.split('/'):
-                continue
-            ext = os.path.splitext(base)[1].lower()
-            if ext not in SUPPORTED_IMAGE_EXTS:
-                continue
-            if info.file_size > MAX_SINGLE_IMAGE_BYTES:
-                continue
-            extracted.append((f'{source_label}/{name}', zf.read(info)))
-    return extracted
+MAX_ZIP_BYTES = 512 * 1024 * 1024
+MAX_ZIP_IMAGES = 500
+MAX_IMAGES = 1000
+MAX_PREVIEWS = 120
+
+
+def _zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    members = []
+    total = 0
+    for info in archive.infolist():
+        name = info.filename
+        base = os.path.basename(name)
+        if info.is_dir() or base.startswith('.') or '__MACOSX' in name.split('/'):
+            continue
+        if os.path.splitext(base)[1].lower() not in SUPPORTED_IMAGE_EXTS:
+            continue
+        total += info.file_size
+        if total > MAX_ZIP_BYTES or len(members) >= MAX_ZIP_IMAGES:
+            raise ValueError('ZIP exceeds 500 images or 512 MiB of expanded image files.')
+        members.append(info)
+    if not members:
+        raise ValueError('ZIP contained no supported images.')
+    return members
 
 
 def _make_error_item(url: str, error_msg: str) -> dict[str, Any]:
@@ -145,201 +150,202 @@ def _make_error_item(url: str, error_msg: str) -> dict[str, Any]:
     }
 
 
+def _image_budget(demo: bool) -> int | None:
+    manager = Actor.get_charging_manager()
+    pricing = manager.get_pricing_info()
+    if not pricing.is_pay_per_event:
+        return None
+    if pricing.per_event_prices.get('apify-default-dataset-item', 0) > 0:
+        raise ValueError('Disable automatic Dataset row charges before using image-analyzed pricing.')
+    if demo:
+        return None
+    if CHARGE_EVENT_NAME not in pricing.per_event_prices and Actor.is_at_home():
+        raise ValueError('Configure the image-analyzed event in Apify Console before accepting requests.')
+    return manager.calculate_max_event_charge_count_within_limit(CHARGE_EVENT_NAME)
+
+
+async def _process_source(source: Source, raw: bytes | Exception, config: AuditConfig,
+                          limit: int, previews: int, row_limit: int) -> tuple[list[dict], dict, int]:
+    """Read ZIP entries one at a time. Return rows, thumbnails and known skipped entries."""
+    label = _display_name_from_url(source.url) if source.upload else source.url
+    rows: list[dict] = []
+    thumbs: dict[str, str] = {}
+
+    async def analyze(name: str, raw: bytes) -> dict:
+        if len(raw) > MAX_SINGLE_IMAGE_BYTES:
+            raise ValueError('Image exceeds the 50 MiB limit.')
+        with_preview = len(thumbs) < previews
+        result = await asyncio.to_thread(analyze_image_bytes, raw, name, config, with_preview)
+        if isinstance(result, tuple):
+            item, thumbs[name] = result
+            return item
+        return result
+
+    skipped = 0
+    try:
+        if isinstance(raw, Exception):
+            raise raw
+        if _is_zip_payload(source.url, raw):
+            if source.sku:
+                raise ValueError('Product rows require individual image URLs, not ZIP archives.')
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                members = _zip_members(archive)
+                successes = 0
+                for member in members:
+                    if successes >= limit or len(rows) >= row_limit:
+                        break
+                    name = f'{label}/{member.filename}'
+                    try:
+                        if member.file_size > MAX_SINGLE_IMAGE_BYTES:
+                            raise ValueError('ZIP image exceeds the 50 MiB limit.')
+                        img = await asyncio.to_thread(archive.read, member)
+                        item = await analyze(name, img)
+                    except Exception as exc:
+                        item = _make_error_item(name, str(exc))
+                    item['archivePath'] = member.filename
+                    rows.append(item)
+                    successes += item['status'] == 'ok'
+                skipped = len(members) - len(rows)
+        else:
+            rows.append(await analyze(label, raw))
+    except Exception as exc:
+        rows.append(_make_error_item(label, str(exc)))
+    for row in rows:
+        kind = ('demo' if source.sample is not None else 'archive' if 'archivePath' in row
+                else 'upload' if source.upload else 'url')
+        row.update(sku=source.sku, variantId=source.variant, sourceType=kind,
+                   sourceUrl=source.url if kind == 'url' else None, productRank=None)
+    return rows, thumbs, skipped
+
+
+async def _collect(sources: list[Source], config: AuditConfig, data: dict, budget: int | None):
+    """Bound the download window and stop analysis before exceeding the budget."""
+    results: list[dict] = []
+    thumbs: dict[str, str] = {}
+    concurrency = max(1, min(20, int(data.get('maxConcurrency', 4))))
+    timeout = max(5, min(120, int(data.get('requestTimeoutSecs', 30))))
+    previews = MAX_PREVIEWS if data.get('generateReport', True) else 0
+    position = skipped = successes = 0
+    remaining = MAX_IMAGES
+    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.1'}) as client:
+        while position < len(sources) and remaining:
+            allowance = remaining if budget is None else min(remaining, budget - successes)
+            if allowance <= 0:
+                break
+            batch = sources[position:position + min(concurrency, allowance)]
+            # Keep large archives out of concurrent download batches when identified upfront.
+            for idx, candidate in enumerate(batch):
+                if urlparse(candidate.url).path.lower().endswith('.zip'):
+                    batch = batch[:max(1, idx)]
+                    break
+            # Direct URL downloads can return archives even without .zip suffixes.
+            # Fetch a batch concurrently, then process archives against the live allowance.
+            async def fetch(source: Source):
+                try:
+                    return source.sample if source.sample is not None else await _download_bytes(client, source.url)
+                except Exception as exc:
+                    return exc
+
+            downloads = await asyncio.gather(*(fetch(s) for s in batch))
+            for source, raw in zip(batch, downloads):
+                allowance = remaining if budget is None else min(remaining, budget - successes)
+                if allowance <= 0:
+                    break
+                rows, images, omitted = await _process_source(
+                    source, raw, config, allowance, previews - len(thumbs), remaining,
+                )
+                results.extend(rows)
+                thumbs.update(images)
+                skipped += omitted
+                successes += sum(i['status'] == 'ok' for i in rows)
+                remaining -= len(rows)
+                position += 1
+            del downloads, raw
+    return results, thumbs, skipped, len(sources) - position
+
+
 async def main() -> None:
     async with Actor:
-        actor_input = await Actor.get_input() or {}
-
-        raw_uploads = actor_input.get('uploadedFiles') or []
-        if isinstance(raw_uploads, str):
-            raw_uploads = [raw_uploads]
-        uploaded_urls = [str(u).strip() for u in raw_uploads if str(u).strip()]
-
-        raw_urls = actor_input.get('imageUrls') or []
-        if isinstance(raw_urls, str):
-            raw_urls = [raw_urls]
-        cleaned_urls = [str(u).strip() for u in raw_urls if str(u).strip()]
-
-        # Smart UX: if user uploaded files directly and left the prefilled "example",
-        # skip "example" so they only audit and pay for their own photos.
-        if uploaded_urls:
-            cleaned_urls = [u for u in cleaned_urls if u.lower() != 'example']
-        elif not cleaned_urls:
-            cleaned_urls = ['example']
-
-        mode = str(actor_input.get('mode', 'general')).lower()
-        if mode not in {'general', 'ecommerce', 'strict'}:
-            mode = 'general'
-
-        report_language = str(actor_input.get('reportLanguage', 'en'))
-        if report_language not in {'en', 'zh-TW', 'zh-CN', 'ja'}:
-            report_language = 'en'
-
+        data = await Actor.get_input() or {}
+        sources = await input_sources(data)
+        demo = sources[0].sample is not None
+        budget = _image_budget(demo)
+        mode = data.get('mode', 'general')
+        if mode not in ('general', 'ecommerce', 'strict'):
+            raise ValueError('Unknown audit mode.')
         config = AuditConfig(
             mode=mode,
-            min_width=int(actor_input.get('minWidth', 0) or 0),
-            min_height=int(actor_input.get('minHeight', 0) or 0),
-            extract_colors=bool(actor_input.get('extractColors', True)),
-            detect_duplicates=bool(actor_input.get('detectDuplicates', True)),
-            duplicate_threshold=int(actor_input.get('duplicateThreshold', 8) or 8),
+            min_width=int(data.get('minWidth', 0)),
+            min_height=int(data.get('minHeight', 0)),
+            extract_colors=data.get('extractColors', True),
+            detect_duplicates=data.get('detectDuplicates', True),
+            duplicate_threshold=int(data.get('duplicateThreshold', 8)),
+            include_gps=data.get('includeGps', False),
+            sharpness_min=float(data.get('minSharpness', 0)),
         )
-        max_concurrency = max(1, min(20, int(actor_input.get('maxConcurrency', 8) or 8)))
-        timeout_secs = max(5, min(120, int(actor_input.get('requestTimeoutSecs', 30) or 30)))
-        include_failed = bool(actor_input.get('includeFailedItems', True))
+        rows, thumbnails, skipped, pending = await _collect(sources, config, data, budget)
+        duplicate_count = annotate_duplicate_groups(rows, config.duplicate_threshold) if config.detect_duplicates else 0
+        picks = rank_products(rows)
+        successful = [item for item in rows if item['status'] == 'ok']
+        errors = [item for item in rows if item['status'] != 'ok']
+        published = rows if data.get('includeFailedItems', True) else successful
+        pricing = Actor.get_charging_manager().get_pricing_info()
+        charge = pricing.is_pay_per_event and not demo
+        # SDK writes the records before charging for those same rows.
+        if charge:
+            for start in range(0, len(successful), 100):
+                batch = successful[start:start + 100]
+                receipt = await Actor.push_data(batch, charged_event_name=CHARGE_EVENT_NAME)
+                if receipt.charged_count != len(batch):
+                    raise RuntimeError('Unexpected partial charge. Check the run before retrying.')
+            if errors and data.get('includeFailedItems', True):
+                await Actor.push_data(errors)
+        elif published:
+            await Actor.push_data(published)
 
-        # Combine uploaded files (first) + imageUrls
-        source_entries: list[tuple[str, bytes | None]] = []
-        for up_url in uploaded_urls:
-            source_entries.append((up_url, None))
+        def urls(verdict: str) -> list[str]:
+            return [i['sourceUrl'] for i in rows if i['verdict'] == verdict and i['sourceUrl']]
 
-        for entry in cleaned_urls:
-            if entry.lower() == 'example':
-                for sample_url, sample_bytes in generate_example_images():
-                    source_entries.append((sample_url, sample_bytes))
-            else:
-                source_entries.append((entry, None))
-
-        if not source_entries:
-            Actor.log.warning('No uploaded files or image URLs provided. Exiting.')
-            return
-
-        Actor.log.info(
-            'Starting Photo Quality & Culling audit for %d input source(s) in mode=%s (concurrency=%d)',
-            len(source_entries),
-            config.mode,
-            max_concurrency,
-        )
-
-        semaphore = asyncio.Semaphore(max_concurrency)
-        headers = {
-            'User-Agent': 'PhotoQualityCullingAPI/1.3 (+https://apify.com)',
-            'Accept': 'image/*,application/zip,*/*;q=0.8',
-        }
-        thumbnails: dict[str, str] = {}
-
-        async def _process_source(
-            client: httpx.AsyncClient,
-            src_url: str,
-            prefetched_bytes: bytes | None,
-        ) -> list[dict[str, Any]]:
-            async with semaphore:
-                label = _display_name_from_url(src_url)
-                try:
-                    raw_bytes = (
-                        prefetched_bytes
-                        if prefetched_bytes is not None
-                        else await _download_bytes(client, src_url)
-                    )
-
-                    # Support .zip archives containing multiple photos
-                    if _is_zip_payload(src_url, raw_bytes):
-                        zip_images = await asyncio.to_thread(_extract_images_from_zip, raw_bytes, label)
-                        if not zip_images:
-                            return [_make_error_item(label, 'ZIP archive contained no supported image files.')]
-                        batch_items: list[dict[str, Any]] = []
-                        for img_label, img_data in zip_images:
-                            try:
-                                res = await asyncio.to_thread(analyze_image_bytes, img_data, img_label, config, True)
-                                assert isinstance(res, tuple)
-                                item, thumb_uri = res
-                                if len(thumbnails) < 120:
-                                    thumbnails[img_label] = thumb_uri
-                                batch_items.append(item)
-                            except Exception as exc:
-                                batch_items.append(_make_error_item(img_label, str(exc)))
-                        return batch_items
-
-                    if len(raw_bytes) > MAX_SINGLE_IMAGE_BYTES:
-                        raise ValueError(
-                            f'Image exceeds maximum size limit ({MAX_SINGLE_IMAGE_BYTES // (1024 * 1024)} MB).'
-                        )
-                    res = await asyncio.to_thread(analyze_image_bytes, raw_bytes, label, config, True)
-                    assert isinstance(res, tuple)
-                    item, thumb_uri = res
-                    if len(thumbnails) < 120:
-                        thumbnails[label] = thumb_uri
-                    return [item]
-                except Exception as exc:
-                    Actor.log.warning('Failed to process %s: %s', label, exc)
-                    return [_make_error_item(label, str(exc))]
-
-        async with httpx.AsyncClient(timeout=timeout_secs, headers=headers) as client:
-            nested_results = await asyncio.gather(
-                *[_process_source(client, url, raw_bytes) for url, raw_bytes in source_entries]
-            )
-
-        results: list[dict[str, Any]] = [item for group in nested_results for item in group]
-
-        duplicate_groups = 0
-        if config.detect_duplicates:
-            duplicate_groups = annotate_duplicate_groups(results, threshold=config.duplicate_threshold)
-
-        published_items: list[dict[str, Any]] = []
-        keep_urls: list[str] = []
-        review_urls: list[str] = []
-        reject_urls: list[str] = []
-        error_urls: list[str] = []
-        best_in_dup_urls: list[str] = []
-        scores: list[float] = []
-
-        for item in results:
-            if item['status'] == 'ok':
-                charge_res = await Actor.charge(event_name=CHARGE_EVENT_NAME, count=1)
-                if charge_res.event_charge_limit_reached and charge_res.charged_count == 0:
-                    Actor.log.info('User spending limit reached after %d images. Stopping gracefully.', len(scores))
-                    break
-                await Actor.push_data(item)
-                published_items.append(item)
-                scores.append(float(item['overallScore']))
-
-                if item['verdict'] == 'keep':
-                    keep_urls.append(item['url'])
-                elif item['verdict'] == 'review':
-                    review_urls.append(item['url'])
-                else:
-                    reject_urls.append(item['url'])
-
-                if item.get('duplicateGroupId') and item.get('isBestInGroup'):
-                    best_in_dup_urls.append(item['url'])
-
-                if charge_res.event_charge_limit_reached:
-                    Actor.log.info('User spending limit reached after %d images. Stopping gracefully.', len(scores))
-                    break
-            else:
-                error_urls.append(item['url'])
-                if include_failed:
-                    await Actor.push_data(item)
-                    published_items.append(item)
-
+        count = len(successful)
+        partial = bool(skipped or pending)
+        report = data.get('generateReport', True)
         summary = {
             'mode': config.mode,
-            'totalRequested': len(results),
-            'analyzedCount': len(scores),
-            'errorCount': len(error_urls),
-            'keptCount': len(keep_urls),
-            'reviewCount': len(review_urls),
-            'rejectedCount': len(reject_urls),
-            'duplicateGroupsCount': duplicate_groups,
-            'averageOverallScore': round(sum(scores) / len(scores), 1) if scores else None,
-            'keepUrls': keep_urls,
-            'reviewUrls': review_urls,
-            'rejectUrls': reject_urls,
-            'bestInDuplicateGroupUrls': best_in_dup_urls,
-            'errorUrls': error_urls,
-            'reportKey': 'REPORT.html',
+            'demo': demo,
+            'totalRequested': len(rows) + skipped + pending,
+            'inputSourceCount': len(sources),
+            'unprocessedSourceCount': pending,
+            'skippedArchiveImageCount': skipped,
+            'partial': partial,
+            'stopReason': ('image_limit' if len(rows) >= MAX_IMAGES else 'budget_limit') if partial else None,
+            'analyzedCount': count,
+            'chargedImageCount': count if charge else 0,
+            'errorCount': len(errors),
+            'keptCount': sum(i['verdict'] == 'keep' for i in successful),
+            'reviewCount': sum(i['verdict'] == 'review' for i in successful),
+            'rejectedCount': sum(i['verdict'] == 'reject' for i in successful),
+            'duplicateGroupsCount': duplicate_count,
+            'averageOverallScore': round(sum(i['overallScore'] for i in successful) / count, 1) if count else None,
+            'keepUrls': urls('keep'),
+            'reviewUrls': urls('review'),
+            'rejectUrls': urls('reject'),
+            'errorUrls': urls('error'),
+            'bestInDuplicateGroupUrls': [
+                i['sourceUrl'] for i in successful
+                if i['sourceUrl'] and i.get('duplicateGroupId') and i['isBestInGroup']
+            ],
+            'fileResults': [
+                {'name': i['url'], 'type': i['sourceType'], 'verdict': i['verdict']}
+                for i in rows if not i['sourceUrl']
+            ],
+            'products': picks,
+            'previewCount': len(thumbnails),
+            'reportKey': 'REPORT.html' if report else None,
         }
         await Actor.set_value('SUMMARY', summary)
-
-        report_html = build_html_report(
-            published_items,
-            summary,
-            thumbnails=thumbnails,
-            default_lang=report_language,
-        )
-        await Actor.set_value('REPORT.html', report_html, content_type='text/html; charset=utf-8')
-        Actor.log.info(
-            'Audit complete: analyzed=%d, keep=%d, review=%d, reject=%d. Visual report saved to "REPORT.html".',
-            len(scores),
-            len(keep_urls),
-            len(review_urls),
-            len(reject_urls),
-        )
+        if report:
+            html = build_html_report(published, summary, thumbnails=thumbnails,
+                                     default_lang=data.get('reportLanguage', 'en'))
+            await Actor.set_value('REPORT.html', html, content_type='text/html; charset=utf-8')
+        Actor.log.info('Analyzed %d images, %d errors, %d product groups, partial=%s.',
+                       count, len(errors), len(picks), partial)

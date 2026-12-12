@@ -74,7 +74,7 @@ def _make_alpine_sunset_scene(width: int = 1200, height: int = 800) -> Image.Ima
     b = np.where(is_water, b_wat, b_sky)
 
     arr = np.stack([np.clip(r, 0, 255), np.clip(g, 0, 255), np.clip(b, 0, 255)], axis=-1).astype(np.uint8)
-    img = Image.fromarray(arr, mode='RGB')
+    img = Image.fromarray(arr)
     draw = ImageDraw.Draw(img)
 
     # Crisp glowing sun disc & warm halo ring
@@ -125,7 +125,7 @@ def _make_night_city_scene(width: int = 1200, height: int = 800) -> Image.Image:
     r = np.clip(18.0 + 45.0 * y + 55.0 * np.exp(-4.0 * ((x - 0.35) ** 2 + (y - 0.48) ** 2)), 0, 255)
     g = np.clip(22.0 + 30.0 * (1.0 - y) + 70.0 * np.exp(-4.5 * ((x - 0.68) ** 2 + (y - 0.45) ** 2)), 0, 255)
     b = np.clip(48.0 + 65.0 * (1.0 - y) + 80.0 * np.exp(-3.5 * ((x - 0.5) ** 2)), 0, 255)
-    img = Image.fromarray(np.stack([r, g, b], axis=-1).astype(np.uint8), mode='RGB')
+    img = Image.fromarray(np.stack([r, g, b], axis=-1).astype(np.uint8))
     draw = ImageDraw.Draw(img)
 
     bokeh_circles = [
@@ -147,7 +147,7 @@ def _make_overexposed_product_scene(width: int = 640, height: int = 426) -> Imag
     base = _make_alpine_sunset_scene(width, height)
     arr = np.asarray(base, dtype=np.float32)
     blown = np.clip(arr * 1.55 + 118.0, 0, 255).astype(np.uint8)
-    return Image.fromarray(blown, mode='RGB')
+    return Image.fromarray(blown)
 
 
 def generate_example_images() -> list[tuple[str, bytes]]:
