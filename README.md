@@ -2,7 +2,9 @@
 
 Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-## Try it · v1.2
+## Try it · v1.2.1
+
+This patch fixes validation of the three Apify output links. Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.2` and the Console assigns a separate build number.
 
 Leave `imageUrls` set to `["example"]` to run four synthetic photos. Open **Image decisions** for per-photo scores or **Visual report** for previews. The sample incurs no image analysis events. The Actor ignores the example marker when you supply real images. Empty API input fails with a message.
 
@@ -61,9 +63,9 @@ Inputs are combined. Avoid sending the same image through multiple inputs. Each 
 
 ### n8n review workflow
 
-1. Download the raw [workflow JSON](https://github.com/pw0501/photo-quality-culling-api/blob/sku-quality-and-billing/workflows/photo-review.json) and choose **Import from File** in n8n.
+1. Download the raw [workflow JSON](https://github.com/pw0501/photo-quality-culling-api/blob/main/workflows/photo-review.json) and choose **Import from File** in n8n.
 2. Replace the sample row with your own data or connect a feed returning the same fields. The manual workflow blocks the placeholder and accepts up to 50 photos per batch.
-3. In **Run Apify photo audit**, verify the Actor ID and that the default build is v1.2. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
+3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.2.1. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
 4. Start with a small batch you are willing to pay for. The synchronous endpoint reads `OUTPUT`, a copy of `SUMMARY`. Partial and demo results stop the workflow. Download the CSV from the final node and review candidates before publishing. On timeout check the run in Apify before retrying to avoid duplicate charges.
 
 ## Interpret the checks

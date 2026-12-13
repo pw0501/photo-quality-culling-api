@@ -330,6 +330,7 @@ async def main() -> None:
         partial = bool(skipped or pending)
         report = data.get('generateReport', True)
         summary = {
+            'releaseVersion': '1.2.1',
             'mode': config.mode,
             'demo': demo,
             'totalRequested': len(rows) + skipped + pending,

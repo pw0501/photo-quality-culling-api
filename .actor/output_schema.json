@@ -3,14 +3,17 @@
     "title": "Photo audit results",
     "properties": {
         "images": {
+            "type": "string",
             "title": "Image decisions",
             "template": "{{links.apiDefaultDatasetUrl}}/items"
         },
         "summary": {
+            "type": "string",
             "title": "Product shortlist and run summary",
             "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/SUMMARY"
         },
         "report": {
+            "type": "string",
             "title": "Visual report (when enabled)",
             "template": "{{links.apiDefaultKeyValueStoreUrl}}/records/REPORT.html"
         }
