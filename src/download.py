@@ -1,4 +1,5 @@
 """Stream sources into temporary storage. Only Apify record uploads get run credentials."""
+import asyncio
 import os
 import re
 import shutil
@@ -6,6 +7,8 @@ import tempfile
 import zipfile
 
 import httpx
+
+from .memory import release_cache
 
 MIB = 1024 * 1024
 RECORD = re.compile(r"https://api\.apify\.com/v2/key-value-stores/[a-zA-Z0-9]+/records/[^/?#\\]+")
@@ -50,9 +53,13 @@ async def download(client, url, max_bytes=2048 * MIB, *, upload=False, workbook=
                     if f.tell() == 0 and not workbook and not block.startswith(b"PK"):
                         limit = min(limit, 50 * MIB)
                     f.write(block)
+                    if f.tell() % (64 * MIB) == 0:
+                        await asyncio.to_thread(release_cache, f)
             finally:
                 if response is not first:
                     await response.aclose()
+        if f.tell() >= 32 * MIB:
+            await asyncio.to_thread(release_cache, f)
         f.seek(0)
         if workbook:
             result = f.read()

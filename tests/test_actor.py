@@ -54,8 +54,11 @@ class Run:
             self.events.extend([charged_event_name] * len(items))
         return SimpleNamespace(charged_count=len(items) if charged_event_name else 0)
 
+    async def get_value(self, key):
+        return json.loads(json.dumps(self.store.get(key)))
+
     async def set_value(self, key, value, **kwargs):
-        self.store[key] = value
+        self.store[key] = json.loads(json.dumps(value))
 
     log = SimpleNamespace(info=lambda *args: None)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 import io
+import hashlib
 import struct
 from contextlib import ExitStack
 import os
@@ -18,6 +19,7 @@ from apify import Actor
 from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
 from .catalog import Source, excel_products, input_sources, rank_products
 from .download import MIB, describe_error, download as _download_bytes
+from .progress import Progress, ProgressError
 from .report import build_html_report
 
 MAX_SINGLE_IMAGE_BYTES = 50 * 1024 * 1024  # 50 MB cap per image
@@ -166,7 +168,7 @@ def _image_budget(demo: bool) -> int | None:
 
 
 async def _process_source(source: Source, raw: Any, config: AuditConfig,
-                          limit: int, previews: int, row_limit: int) -> tuple[list[dict], dict, int]:
+                          limit: int, previews: int, row_limit: int, progress=None) -> tuple[list[dict], dict, int]:
     """Read ZIP entries one at a time. Return rows, thumbnails and known skipped entries."""
     label = _display_name_from_url(source.url) if source.upload else source.url
     rows: list[dict] = []
@@ -181,6 +183,37 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
             item, thumbs[name] = result
             return item
         return result
+
+    def identify(item):
+        kind = ('demo' if source.sample is not None else 'archive' if 'archivePath' in item
+                else 'upload' if source.upload else 'url')
+        item.update(sku=source.sku, variantId=source.variant, sourceType=kind,
+                    sourceUrl=source.url if kind == 'url' else None, productRank=None)
+        return item
+
+    async def process(name, payload, member=None, remaining=None):
+        digest = None
+        if progress and progress.index < len(progress.saved):
+            digest = hashlib.sha256(payload).hexdigest() if isinstance(payload, bytes) else None
+            restored = progress.replay(name, digest)
+            if restored['preview']:
+                thumbs[name] = restored['preview']
+            return restored['row']
+        try:
+            if isinstance(payload, Exception):
+                raise payload
+            item = await analyze(name, payload)
+            digest = item['sha256']
+        except Exception as exc:
+            item = _make_error_item(name, describe_error(exc))
+            if isinstance(payload, bytes):
+                digest = hashlib.sha256(payload).hexdigest()
+        if member:
+            item['archivePath'] = member.filename
+        identify(item)
+        if progress:
+            await progress.record(item, thumbs.get(name), digest, remaining)
+        return item
 
     skipped = 0
     try:
@@ -204,31 +237,27 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
                         if member.file_size > MAX_SINGLE_IMAGE_BYTES:
                             raise ValueError('ZIP image exceeds 50 MiB / 單張圖片過大')
                         img = await asyncio.to_thread(archive.read, member)
-                        try:
-                            item = await analyze(name, img)
-                        finally:
-                            del img
                     except Exception as exc:
-                        item = _make_error_item(name, describe_error(exc))
-                    item['archivePath'] = member.filename
+                        img = exc
+                    try:
+                        item = await process(name, img, member, len(members) - len(rows) - 1)
+                    finally:
+                        del img
                     rows.append(item)
                     successes += item['status'] == 'ok'
                     if len(rows) % 10 == 0 or len(rows) == len(members) or successes >= limit or len(rows) >= row_limit:
                         Actor.log.info('ZIP: %d/%d processed, %d remaining / 剩餘', len(rows), len(members), len(members) - len(rows))
                 skipped = len(members) - len(rows)
         else:
-            rows.append(await analyze(label, stream.read(MAX_SINGLE_IMAGE_BYTES + 1)))
+            rows.append(await process(label, stream.read(MAX_SINGLE_IMAGE_BYTES + 1)))
+    except ProgressError:
+        raise
     except Exception as exc:
-        rows.append(_make_error_item(label, describe_error(exc)))
-    for row in rows:
-        kind = ('demo' if source.sample is not None else 'archive' if 'archivePath' in row
-                else 'upload' if source.upload else 'url')
-        row.update(sku=source.sku, variantId=source.variant, sourceType=kind,
-                   sourceUrl=source.url if kind == 'url' else None, productRank=None)
+        rows.append(await process(label, exc))
     return rows, thumbs, skipped
 
 
-async def _collect(sources: list[Source], config: AuditConfig, data: dict, budget: int | None):
+async def _collect(sources: list[Source], config: AuditConfig, data: dict, budget: int | None, progress=None):
     """Bound the download window and stop analysis before exceeding the budget."""
     results: list[dict] = []
     thumbs: dict[str, str] = {}
@@ -240,7 +269,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
         raise ValueError('maxDownloadMiB must be between 1 and 2048')
     position = skipped = successes = 0
     remaining = MAX_IMAGES
-    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.3'}) as client:
+    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.4'}) as client:
         while position < len(sources) and remaining:
             allowance = remaining if budget is None else min(remaining, budget - successes)
             if allowance <= 0:
@@ -272,7 +301,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
                     if allowance <= 0:
                         break
                     rows, images, omitted = await _process_source(
-                        source, raw, config, allowance, previews - len(thumbs), remaining,
+                        source, raw, config, allowance, previews - len(thumbs), remaining, progress,
                     )
                     results.extend(rows)
                     thumbs.update(images)
@@ -321,7 +350,24 @@ async def main() -> None:
                           if data.get('requireProductFill', bool(data.get('minProductFillPct'))) else 0),
             sharpness_min=float(data.get('minSharpness', 0)),
         )
-        rows, thumbnails, skipped, pending = await _collect(sources, config, data, budget)
+        progress = Progress(Actor, sources, data)
+        await progress.load()
+        if progress.state['phase'] == 'complete':
+            Actor.log.info('Already completed, no writes or charges repeated.')
+            return
+        pricing = Actor.get_charging_manager().get_pricing_info()
+        charge = pricing.is_pay_per_event and not demo
+        if progress.state['phase'] == 'publish':
+            if progress.state['paid'] != charge:
+                raise ProgressError('Pricing changed during recovery.')
+            rows = [entry['row'] for entry in progress.saved]
+            thumbnails = {e['row']['url']: e['preview'] for e in progress.saved if e['preview']}
+            skipped, pending = progress.state['skipped'], progress.state['unprocessed']
+        else:
+            progress.state['paid'] = charge
+            rows, thumbnails, skipped, pending = await _collect(sources, config, data, budget, progress)
+            await progress.ready(skipped, pending)
+        progress.saved.clear()
         duplicate_count = annotate_duplicate_groups(rows, config.duplicate_threshold) if config.detect_duplicates else 0
         # Byte identity across the batch is informational. Keep variant decisions isolated.
         copies = Counter(i['sha256'] for i in rows if i['status'] == 'ok')
@@ -335,19 +381,12 @@ async def main() -> None:
         successful = [item for item in rows if item['status'] == 'ok']
         errors = [item for item in rows if item['status'] != 'ok']
         published = rows if data.get('includeFailedItems', True) else successful
-        pricing = Actor.get_charging_manager().get_pricing_info()
-        charge = pricing.is_pay_per_event and not demo
-        # SDK writes the records before charging for those same rows.
         if charge:
-            for start in range(0, len(successful), 100):
-                batch = successful[start:start + 100]
-                receipt = await Actor.push_data(batch, charged_event_name=CHARGE_EVENT_NAME)
-                if receipt.charged_count != len(batch):
-                    raise RuntimeError('Unexpected partial charge. Check the run before retrying.')
-            if errors and data.get('includeFailedItems', True):
-                await Actor.push_data(errors)
-        elif published:
-            await Actor.push_data(published)
+            await progress.publish(successful, True, CHARGE_EVENT_NAME)
+            if data.get('includeFailedItems', True):
+                await progress.publish(errors, False, CHARGE_EVENT_NAME, len(successful))
+        else:
+            await progress.publish(published, False, CHARGE_EVENT_NAME)
 
         def urls(verdict: str) -> list[str]:
             return [i['sourceUrl'] for i in rows if i['verdict'] == verdict and i['sourceUrl']]
@@ -356,7 +395,8 @@ async def main() -> None:
         partial = bool(skipped or pending)
         report = data.get('generateReport', True)
         summary = {
-            'releaseVersion': '1.3',
+            'releaseVersion': '1.4',
+            'restoredCount': progress.reused,
             'mode': config.mode,
             'demo': demo,
             'totalRequested': len(rows) + skipped + pending,
@@ -398,5 +438,7 @@ async def main() -> None:
             await Actor.set_value('REPORT.html', html, content_type='text/html; charset=utf-8')
         if errors and not successful:
             raise RuntimeError('No images analyzed / 未能分析任何圖片。Check SUMMARY and Dataset. ' + errors[0]['error'])
+        progress.state.update(phase='complete')
+        await progress.persist()
         Actor.log.info('Analyzed %d images, %d errors, %d product groups, partial=%s.',
                        count, len(errors), len(picks), partial)
