@@ -6,6 +6,10 @@
             "title": "Photo Quality Studio Overview",
             "transformation": {
                 "fields": [
+                    "sku",
+                    "variantId",
+                    "productRank",
+                    "sourceType",
                     "url",
                     "status",
                     "verdict",
@@ -21,15 +25,21 @@
                     "issues",
                     "duplicateGroupId",
                     "isBestInGroup",
-                    "error"
+                    "error",
+                    "productFillPct",
+                    "subjectAreaPct",
+                    "subjectBoxPct",
+                    "isExactDuplicate",
+                    "identicalFileCount",
+                    "sha256"
                 ]
             },
             "display": {
                 "component": "table",
                 "properties": {
                     "url": {
-                        "label": "Image URL",
-                        "format": "link"
+                        "label": "URL or filename",
+                        "format": "text"
                     },
                     "status": {
                         "label": "Status",
@@ -89,6 +99,46 @@
                     },
                     "error": {
                         "label": "Error",
+                        "format": "text"
+                    },
+                    "sku": {
+                        "label": "SKU",
+                        "format": "text"
+                    },
+                    "variantId": {
+                        "label": "Variant",
+                        "format": "text"
+                    },
+                    "productRank": {
+                        "label": "Rank",
+                        "format": "number"
+                    },
+                    "sourceType": {
+                        "label": "Source",
+                        "format": "text"
+                    },
+                    "productFillPct": {
+                        "label": "Product span %",
+                        "format": "number"
+                    },
+                    "subjectAreaPct": {
+                        "label": "Subject pixels %",
+                        "format": "number"
+                    },
+                    "subjectBoxPct": {
+                        "label": "Subject box %",
+                        "format": "number"
+                    },
+                    "isExactDuplicate": {
+                        "label": "Exact copy",
+                        "format": "boolean"
+                    },
+                    "identicalFileCount": {
+                        "label": "Identical files",
+                        "format": "number"
+                    },
+                    "sha256": {
+                        "label": "File SHA-256",
                         "format": "text"
                     }
                 }

@@ -1,0 +1,158 @@
+{
+  "name": "Product photo QA by SKU · Apify",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "id": "45c2d698-d596-49d4-a00e-7833a8c63200",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "45c2d698-d596-49d4-a00e-7833a8c63201",
+      "name": "Replace with catalog rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        180
+      ],
+      "parameters": {
+        "jsCode": "// Replace this node with your spreadsheet or feed. One row per variant or photo.\nreturn [{json:{sku:\"BAG-10\", variantId:\"blue\", imageUrls:[\"https://example.com/blue.jpg\"]}}];"
+      }
+    },
+    {
+      "id": "45c2d698-d596-49d4-a00e-7833a8c63202",
+      "name": "Prepare batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        180
+      ],
+      "parameters": {
+        "jsCode": "const products = $input.all().map(({json:r}) => {\n  const sku = String(r.sku ?? '').trim();\n  const imageUrls = r.imageUrls ?? [r.imageUrl];\n  if (!sku || !Array.isArray(imageUrls) || !imageUrls.length ||\n      imageUrls.some(url => typeof url !== 'string' || !/^https?:\\/\\//i.test(url) || url.includes('example.com/')))\n    throw new Error('Supply real image URLs and a SKU before running.');\n  return {sku, variantId:String(r.variantId ?? ''), imageUrls};\n});\nif (products.flatMap(p=>p.imageUrls).length > 50) throw new Error('Split into batches of up to 50 photos.');\nreturn [{json:{mode:'ecommerce',products,generateReport:false}}];"
+      }
+    },
+    {
+      "id": "45c2d698-d596-49d4-a00e-7833a8c63203",
+      "name": "Run Apify photo audit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        180
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/actors/pw0501~photo-quality-culling-api/run-sync",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 310000
+        }
+      },
+      "notesInFlow": true,
+      "notes": "Verify the Actor ID. Select an HTTP Header Auth credential with Authorization and Bearer token. Runs may incur charges."
+    },
+    {
+      "id": "45c2d698-d596-49d4-a00e-7833a8c63204",
+      "name": "Review sheet rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        180
+      ],
+      "parameters": {
+        "jsCode": "const result = $input.first().json;\nif (result.partial || result.demo || !result.products?.length)\n  throw new Error('No complete catalog result. Inspect the Apify run before retrying.');\nreturn result.products.map(p=>({json:{\n  sku:p.sku, variantId:p.variantId ?? '', action:p.needsReview?'REVIEW':'CANDIDATE',\n  suggestedMainUrl:p.suggestedMainUrl ?? '', backupUrls:p.backupUrls.join(' | '),\n  reviewReasons:p.reviewReasons.join(' | ')\n}}));"
+      }
+    },
+    {
+      "id": "45c2d698-d596-49d4-a00e-7833a8c63205",
+      "name": "Download review CSV",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        180
+      ],
+      "parameters": {
+        "operation": "csv",
+        "options": {
+          "fileName": "photo-review.csv",
+          "headerRow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Replace with catalog rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replace with catalog rows": {
+      "main": [
+        [
+          {
+            "node": "Prepare batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare batch": {
+      "main": [
+        [
+          {
+            "node": "Run Apify photo audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Apify photo audit": {
+      "main": [
+        [
+          {
+            "node": "Review sheet rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review sheet rows": {
+      "main": [
+        [
+          {
+            "node": "Download review CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}

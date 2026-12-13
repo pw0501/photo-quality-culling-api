@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import math
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from PIL import ExifTags, Image, ImageFilter, ImageOps
+from PIL import ExifTags, Image, ImageDraw, ImageFilter, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 100_000_000  # Prevent decompression bombs (~100MP max)
 
@@ -25,6 +26,21 @@ class AuditConfig:
     extract_colors: bool = True
     detect_duplicates: bool = True
     duplicate_threshold: int = 8
+    include_gps: bool = False
+    sharpness_min: float = 0
+    min_exposure_score: float = 0
+    max_noise: float = 45
+    min_white_pct: float = 85
+    white_rgb: int = 240
+    min_fill_pct: float = 0
+
+    def __post_init__(self) -> None:
+        for value in (self.sharpness_min, self.min_exposure_score, self.max_noise,
+                      self.min_white_pct, self.min_fill_pct):
+            if not 0 <= value <= 100:
+                raise ValueError('Quality thresholds must be between 0 and 100.')
+        if not 200 <= self.white_rgb <= 255:
+            raise ValueError('whiteMinRgb must be between 200 and 255.')
 
     @property
     def effective_min_width(self) -> int:
@@ -48,6 +64,8 @@ class AuditConfig:
 
     @property
     def blur_threshold(self) -> float:
+        if self.sharpness_min > 0:
+            return self.sharpness_min
         if self.mode == 'strict':
             return 48.0
         if self.mode == 'ecommerce':
@@ -102,7 +120,7 @@ def _format_shutter(exposure_val: Any) -> tuple[str | None, float | None]:
     return label, sec
 
 
-def _extract_exif(raw_img: Image.Image) -> tuple[dict[str, Any], float | None]:
+def _extract_exif(raw_img: Image.Image, include_gps: bool = False) -> tuple[dict[str, Any], float | None]:
     """Extract key camera, lens, exposure, date, and GPS EXIF fields safely."""
     out: dict[str, Any] = {
         'cameraMake': None,
@@ -151,7 +169,7 @@ def _extract_exif(raw_img: Image.Image) -> tuple[dict[str, Any], float | None]:
             fl = _to_float(sub_map.get('FocalLength'))
             out['focalLengthMm'] = round(fl, 1) if fl is not None else None
 
-        gps_ifd = exif.get_ifd(_GPS_IFD_TAG) or {}
+        gps_ifd = exif.get_ifd(_GPS_IFD_TAG) if include_gps else None
         if gps_ifd:
             gps_map = {ExifTags.GPSTAGS.get(k, k): v for k, v in gps_ifd.items()}
             lat = _dms_to_decimal(gps_map.get('GPSLatitude'), _clean_str(gps_map.get('GPSLatitudeRef')))
@@ -318,9 +336,20 @@ def _compute_saliency_and_focus(
     }
 
 
-def _compute_exposure_and_histogram(rgb_arr: np.ndarray, gray_arr: np.ndarray) -> dict[str, Any]:
+def _compute_exposure_and_histogram(
+    rgb_arr: np.ndarray, gray_arr: np.ndarray, *, foreground: np.ndarray | None = None,
+) -> dict[str, Any]:
     """Evaluate brightness, contrast, dynamic range, clipping, and 24-bin RGB/Luma histogram."""
     g = gray_arr.astype(np.float32)
+    # A white backdrop is intentional. Keep a full-frame histogram for the preview,
+    # but meter non-white pixels when the border suggests a studio background.
+    scope = 'frame'
+    if foreground is not None:
+        if 0.03 <= foreground.mean() <= 0.97:
+            g = g[foreground]
+            scope = 'estimated_subject'
+        else:
+            scope = 'uncertain'
     mean_b = float(np.mean(g))
     std_c = float(np.std(g))
     total = float(g.size) if g.size else 1.0
@@ -379,6 +408,7 @@ def _compute_exposure_and_histogram(rgb_arr: np.ndarray, gray_arr: np.ndarray) -
     }
 
     return {
+        'exposureScope': scope,
         'exposureScore': exposure_score,
         'exposureStatus': exposure_status,
         'brightnessMean': round(mean_b, 1),
@@ -718,7 +748,40 @@ def _compute_resolution_score(width: int, height: int, config: AuditConfig) -> f
     return round(max(10.0, min(100.0, base)), 1)
 
 
-def _compute_white_background(rgb_arr: np.ndarray) -> tuple[float, bool]:
+def _subject_mask(rgb: np.ndarray) -> np.ndarray:
+    """Remove only light pixels connected to the outside, retaining enclosed whites."""
+    h, w = rgb.shape[:2]
+    small = Image.fromarray(rgb)
+    small.thumbnail((256, 256), Image.Resampling.BOX)
+    pixels = np.asarray(small)
+    edges = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]))
+    # Adapt to light grey backgrounds without relaxing the separate border QA rule.
+    floor = max(210, int(np.median(edges.min(axis=1))) - 15)
+    light = (pixels.min(axis=2) >= floor) & (np.ptp(pixels, axis=2) <= 22)
+    padded = ImageOps.expand(Image.fromarray(light.astype(np.uint8)), border=1, fill=1)
+    ImageDraw.floodfill(padded, (0, 0), 2)
+    subject = Image.fromarray((np.asarray(padded)[1:-1, 1:-1] != 2).astype(np.uint8))
+    return np.asarray(subject.resize((w, h), Image.Resampling.NEAREST), dtype=bool)
+
+
+def _measure_product(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
+    mask = _subject_mask(rgb)
+    h, w = mask.shape
+    # Ignore isolated edge specks when locating the bounding rectangle.
+    ys = np.flatnonzero(mask.sum(axis=1) >= max(1, w * 0.005))
+    xs = np.flatnonzero(mask.sum(axis=0) >= max(1, h * 0.005))
+    area = float(mask.mean())
+    metrics = {'subjectAreaPct': None, 'subjectBoxPct': None, 'productFillPct': None}
+    if len(xs) and len(ys) and 0.03 <= area <= 0.97:
+        width = float(xs[-1] - xs[0] + 1) / w
+        height = float(ys[-1] - ys[0] + 1) / h
+        metrics.update(subjectAreaPct=round(area * 100, 2),
+                       subjectBoxPct=round(width * height * 100, 2),
+                       productFillPct=round(max(width, height) * 100, 2))
+    return mask, metrics
+
+
+def _compute_white_background(rgb_arr: np.ndarray, config: AuditConfig) -> tuple[float, bool]:
     h, w, _ = rgb_arr.shape
     bh = max(1, int(h * 0.05))
     bw = max(1, int(w * 0.05))
@@ -729,9 +792,9 @@ def _compute_white_background(rgb_arr: np.ndarray) -> tuple[float, bool]:
     right = rgb_arr[bh : h - bh, w - bw :, :].reshape(-1, 3)
     border = np.concatenate([top, bottom, left, right], axis=0)
 
-    is_near_white = (border[:, 0] >= 240) & (border[:, 1] >= 240) & (border[:, 2] >= 240)
+    is_near_white = border.min(axis=1) >= config.white_rgb
     pct = round(float(np.mean(is_near_white) * 100.0), 1)
-    return pct, pct >= 85.0
+    return pct, pct >= config.min_white_pct
 
 
 def _compute_dhash(gray_img: Image.Image) -> str:
@@ -887,7 +950,7 @@ def _build_recommendations(
 
     if 'non_white_background' in issues:
         tips.append(
-            f'Outer frame is {white_bg_pct}% pure white (e-commerce target >= 85%). '
+            f'Outer frame is {white_bg_pct}% near white (border target >= {config.min_white_pct:g}%). '
             'Mask subject and fill pure #FFFFFF backdrop for marketplace compliance.'
         )
 
@@ -917,9 +980,12 @@ def analyze_image_bytes(
     file_size_bytes = len(image_bytes)
     with Image.open(io.BytesIO(image_bytes)) as raw_img:
         img_format = (raw_img.format or 'UNKNOWN').upper()
-        exif_data, shutter_sec = _extract_exif(raw_img)
+        exif_data, shutter_sec = _extract_exif(raw_img, config.include_gps)
         img = ImageOps.exif_transpose(raw_img)
         width, height = img.size
+        if 'A' in img.getbands() or 'transparency' in img.info:
+            rgba = img.convert('RGBA')
+            img = Image.alpha_composite(Image.new('RGBA', img.size, 'white'), rgba)
         rgb_img = img.convert('RGB')
 
     megapixels = round((width * height) / 1_000_000.0, 2)
@@ -940,7 +1006,16 @@ def analyze_image_bytes(
     sharpness_score = focus['sharpnessScore']
     composition_score = focus['compositionScore']
 
-    exposure = _compute_exposure_and_histogram(analysis_rgb_arr, analysis_gray_arr)
+    white_bg_pct, is_white_bg = _compute_white_background(analysis_rgb_arr, config)
+    foreground = None
+    metrics = {'subjectAreaPct': None, 'subjectBoxPct': None, 'productFillPct': None}
+    if config.mode == 'ecommerce' or config.min_fill_pct:
+        foreground, metrics = _measure_product(analysis_rgb_arr)
+        if metrics['productFillPct'] is None and not is_white_bg:
+            foreground = None
+    exposure = _compute_exposure_and_histogram(
+        analysis_rgb_arr, analysis_gray_arr, foreground=foreground,
+    )
     noise_level = _compute_noise(analysis_gray_img, analysis_gray_arr)
     noise_score = round(max(0.0, 100.0 - noise_level), 1)
 
@@ -951,7 +1026,6 @@ def analyze_image_bytes(
         extract_colors=config.extract_colors,
     )
     resolution_score = _compute_resolution_score(width, height, config)
-    white_bg_pct, is_white_bg = _compute_white_background(analysis_rgb_arr)
     dhash = _compute_dhash(analysis_gray_img)
 
     issues: list[str] = []
@@ -962,7 +1036,11 @@ def analyze_image_bytes(
     if exposure['exposureStatus'] != 'well_exposed':
         issues.append(exposure['exposureStatus'])
 
-    if noise_level > 45.0:
+    if exposure['exposureScore'] < config.min_exposure_score:
+        issues.append('low_exposure_score')
+    if config.min_fill_pct and (metrics['productFillPct'] or 0) < config.min_fill_pct:
+        issues.append('insufficient_product_fill')
+    if noise_level > config.max_noise:
         issues.append('high_noise')
 
     min_w = config.effective_min_width
@@ -993,6 +1071,10 @@ def analyze_image_bytes(
         eratio = max(0.20, exposure['exposureScore'] / 45.0)
         bottleneck *= 0.52 + 0.48 * eratio
 
+    # Severe clipping with poor exposure cannot be offset by crisp edges.
+    if exposure['exposureScore'] < 35 and max(exposure['highlightClipPct'], exposure['shadowClipPct']) >= 40:
+        bottleneck *= 0.8
+
     overall_score = base_score * bottleneck
     if 'low_resolution' in issues:
         overall_score -= 12.0
@@ -1005,7 +1087,10 @@ def analyze_image_bytes(
     if config.mode == 'ecommerce':
         hard_reject_issues.add('low_resolution')
 
-    if (
+    if exposure['exposureScope'] == 'uncertain':
+        issues.append('uncertain_foreground')
+        verdict = 'review'
+    elif (
         overall_score < 50.0
         or len(hard_reject_issues.intersection(issues)) >= 2
         or (is_blurry and sharpness_score < (config.blur_threshold - 2.0))
@@ -1040,7 +1125,14 @@ def analyze_image_bytes(
         shutter_sec=shutter_sec,
     )
 
+    if 'insufficient_product_fill' in issues:
+        recommendations.append('Check subject size or crop more tightly before publishing.')
+    if 'low_exposure_score' in issues:
+        recommendations.append('Check the exposure against the configured minimum.')
     result: dict[str, Any] = {
+        **metrics,
+        'sha256': hashlib.sha256(image_bytes).hexdigest(),
+        'minWhiteBackgroundPct': config.min_white_pct,
         'url': url,
         'status': 'ok',
         'verdict': verdict,
@@ -1064,6 +1156,7 @@ def analyze_image_bytes(
         'isBlurry': is_blurry,
         'laplacianVariance': focus['laplacianVariance'],
         'tenengradMean': focus['tenengradMean'],
+        'exposureScope': exposure['exposureScope'],
         'exposureScore': exposure['exposureScore'],
         'exposureStatus': exposure['exposureStatus'],
         'brightnessMean': exposure['brightnessMean'],
@@ -1098,71 +1191,57 @@ def analyze_image_bytes(
     }
 
     if include_thumbnail:
-        return result, _make_thumbnail_data_uri(analysis_rgb)
+        return result, _make_thumbnail_data_uri(analysis_rgb, max_side=256, quality=72)
     return result
 
 
+def _compatible_colors(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Guard against grayscale hash collisions between different colorways."""
+    for field in ('subjectColor', 'overallColor', 'accentColor'):
+        left, right = a.get(field), b.get(field)
+        if not left or not right:
+            continue
+        sat_a, sat_b = left['saturation'], right['saturation']
+        if abs(sat_a - sat_b) > 40:
+            return False
+        if min(sat_a, sat_b) >= 20 and _hue_diff(left['hue'], right['hue']) > 30:
+            return False
+    return True
+
+
 def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -> int:
-    """Cluster near-duplicate images via Union-Find on dHash Hamming distance."""
-    valid_indices = [i for i, item in enumerate(items) if item.get('status') == 'ok' and item.get('perceptualHash')]
-    n = len(valid_indices)
-    if n < 2:
-        return 0
-
-    parent = list(range(n))
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
-
-    hashes = [items[idx]['perceptualHash'] for idx in valid_indices]
-    for i in range(n):
-        for j in range(i + 1, n):
-            if hamming_distance(hashes[i], hashes[j]) <= threshold:
-                union(i, j)
-
-    clusters: dict[int, list[int]] = {}
-    for local_i, orig_i in enumerate(valid_indices):
-        root = find(local_i)
-        clusters.setdefault(root, []).append(orig_i)
+    """Match directly against a better candidate within the same SKU and variant."""
+    scopes: dict[tuple, list[dict[str, Any]]] = {}
+    for item in items:
+        if item.get('status') == 'ok' and item.get('perceptualHash'):
+            key = (item.get('sku'), item.get('variantId'))
+            scopes.setdefault(key, []).append(item)
 
     group_counter = 0
-    for members in clusters.values():
-        if len(members) < 2:
-            continue
-        group_counter += 1
-        group_id = f'dup-{group_counter:03d}'
-        best_idx = max(
-            members,
-            key=lambda idx: (items[idx].get('overallScore', 0.0), items[idx].get('sharpnessScore', 0.0)),
-        )
-        best_url = items[best_idx].get('url', '')
-        best_score = items[best_idx].get('overallScore', 0.0)
-        for idx in members:
-            items[idx]['duplicateGroupId'] = group_id
-            dist = hamming_distance(items[idx]['perceptualHash'], items[best_idx]['perceptualHash'])
-            similarity_pct = round((64 - dist) / 64.0 * 100.0, 1)
-            items[idx]['duplicateSimilarityPct'] = similarity_pct
-            if idx == best_idx:
-                items[idx]['isBestInGroup'] = True
-            else:
-                items[idx]['isBestInGroup'] = False
-                if 'near_duplicate' not in items[idx]['issues']:
-                    items[idx]['issues'].append('near_duplicate')
-                if items[idx]['verdict'] == 'keep':
-                    items[idx]['verdict'] = 'review'
-                recs = items[idx].setdefault('recommendations', [])
+    priority = {'keep': 2, 'review': 1, 'reject': 0}
+    for candidates in scopes.values():
+        candidates.sort(key=lambda x: (
+            priority[x['verdict']], x['overallScore'], x['sharpnessScore'],
+        ), reverse=True)
+        leaders: list[dict[str, Any]] = []
+        for candidate in candidates:
+            for best in leaders:
+                distance = hamming_distance(candidate['perceptualHash'], best['perceptualHash'])
+                if distance > threshold or not _compatible_colors(candidate, best):
+                    continue
+                if not best.get('duplicateGroupId'):
+                    group_counter += 1
+                    best.update(duplicateGroupId=f'dup-{group_counter:03d}', duplicateSimilarityPct=100.0,
+                                isBestInGroup=True)
+                candidate.update(duplicateGroupId=best['duplicateGroupId'], isBestInGroup=False,
+                                 duplicateSimilarityPct=round((64 - distance) / 64 * 100, 1))
+                candidate['issues'].append('near_duplicate')
+                if candidate['verdict'] == 'keep':
+                    candidate['verdict'] = 'review'
+                recs = candidate.setdefault('recommendations', [])
                 recs[:] = [r for r in recs if not r.startswith('Studio keeper')]
-                delta = round(best_score - float(items[idx].get('overallScore') or 0.0), 1)
-                recs.append(
-                    f'Burst duplicate in {group_id} ({similarity_pct}% visual match, -{delta} pts vs ★ Best Shot {best_url}) — safe to cull.'
-                )
-
+                recs.append(f"Possible duplicate in {best['duplicateGroupId']}. Compare with {best['url']} before removing.")
+                break
+            else:
+                leaders.append(candidate)
     return group_counter

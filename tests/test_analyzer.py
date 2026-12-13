@@ -97,6 +97,9 @@ def test_ecommerce_white_background_and_resolution() -> None:
     assert isinstance(res, dict)
 
     assert res['isWhiteBackground'] is True
+    assert res['verdict'] == 'keep'
+    assert res['exposureScope'] == 'estimated_subject'
+    assert res['exposureStatus'] == 'well_exposed'
     assert res['whiteBackgroundPct'] >= 95.0
     assert 'non_white_background' not in res['issues']
     assert 'low_resolution' not in res['issues']
@@ -124,3 +127,49 @@ def test_color_temperature_detection() -> None:
 
     assert warm_res['colorTemperature'] == 'warm'
     assert cool_res['colorTemperature'] == 'cool'
+
+
+def test_colorways_with_identical_grayscale_hash_are_not_duplicates() -> None:
+    rows = []
+    for color in [(25, 70, 180), (180, 32, 40), (20, 140, 70)]:
+        img = Image.new('RGB', (1200, 1200), 'white')
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle([220, 60, 980, 1140], radius=45, fill=color, outline=(20, 20, 20), width=6)
+        for y in range(155, 1060, 30):
+            draw.line([250, y, 950, y], fill=(100, 100, 100), width=2)
+        rows.append(analyze_image_bytes(_to_jpeg_bytes(img), str(color), AuditConfig(mode='ecommerce')))
+    assert len({r['perceptualHash'] for r in rows}) == 1
+    assert annotate_duplicate_groups(rows) == 0
+    assert all('overexposed' not in r['issues'] for r in rows)
+
+
+def test_blank_white_does_not_pass() -> None:
+    raw = _to_jpeg_bytes(Image.new('RGB', (1200, 1200), 'white'))
+    result = analyze_image_bytes(raw, 'empty.jpg', AuditConfig(mode='ecommerce'))
+    assert result['verdict'] == 'review'
+    assert 'uncertain_foreground' in result['issues']
+
+
+def test_subject_geometry_and_enclosed_white():
+    img = Image.new('RGB', (1000, 1000), 'white')
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((200, 100, 799, 899), fill=(50, 70, 90))
+    draw.rectangle((350, 350, 649, 649), fill='white')
+    raw = _to_jpeg_bytes(img)
+    result = analyze_image_bytes(raw, 'box', AuditConfig(mode='ecommerce', min_fill_pct=85))
+    assert 46 < result['subjectAreaPct'] < 50
+    assert 46 < result['subjectBoxPct'] < 50
+    assert 78 < result['productFillPct'] < 82
+    assert result['highlightClipPct'] > 10
+    assert 'insufficient_product_fill' in result['issues']
+
+
+def test_thresholds():
+    raw = generate_example_images()[3][1]
+    item = analyze_image_bytes(raw, 'thresholds', AuditConfig(
+        min_exposure_score=99, max_noise=0, sharpness_min=99,
+        min_white_pct=100, white_rgb=255, mode='ecommerce'))
+    assert {'low_exposure_score', 'high_noise', 'blurry', 'non_white_background'} <= set(item['issues'])
+    permissive = analyze_image_bytes(raw, 'relaxed', AuditConfig(
+        min_exposure_score=0, max_noise=100, sharpness_min=1, min_white_pct=0, mode='ecommerce'))
+    assert not {'low_exposure_score', 'high_noise', 'non_white_background'}.intersection(permissive['issues'])
