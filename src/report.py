@@ -416,6 +416,7 @@ def build_html_report(
                 </div>
                 <div class="metadata"><span>{camera}</span><span>{res_badge}</span></div>
                 <div class="photo-alert"></div>
+                <div class="subbars">{subbars_html}</div>
                 <div class="card-foot">
                   <span class="badge {_badge_class(verdict)}" data-verdict-badge="{html.escape(verdict)}"></span>
                   <div class="foot-actions">
@@ -424,15 +425,14 @@ def build_html_report(
                   </div>
                 </div>
                 {error_block}
-                <section class="analysis" hidden id="stats-{idx}">
-                  <div class="photo-details"></div>
-                  <div class="spec">{exif_hud}</div>
-                  {dup_badge}{details}
-                  <div class="issues">{issues_html}</div>
-                  <div class="subbars">{subbars_html}</div>
-                  {hist_html}{color_panel_html}{recs_html}
-                </section>
               </div>
+              <section class="analysis" hidden id="stats-{idx}">
+                  <div class="photo-details"></div>
+                  <div class="capture"><div class="spec">{exif_hud}</div>
+                  {dup_badge}{details}
+                  <div class="issues">{issues_html}</div></div>
+                  {hist_html}{color_panel_html}{recs_html}
+              </section>
             </article>
             """
         )
@@ -523,12 +523,22 @@ def build_html_report(
   <style>{Path(__file__).with_name('studio.css').read_text(encoding='utf8')}</style>
 </head>
 <body>
-  <div class="wrap">
+  <div class="wrap" data-size="wide">
     <header>
       <div class="brand">
         <svg aria-hidden="true" class="brand-mark" viewBox="0 0 40 40" stroke="currentColor" fill="none" stroke-width="1.8"><circle cx="20" cy="20" r="18"/><path transform="rotate(0 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(60 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(120 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(180 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(240 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(300 20 20)" d="M2 20 L16 13.07 L24 13.07" /></svg>
-        <div><strong>PHOTO QA</strong><small>CONTACT SHEET</small></div>
+        <div><strong>PHOTO QA</strong><h1 data-i18n="title"></h1></div>
       </div>
+      <section class="mast">
+        <div class="byline" id="processingCounts">
+          <span class="mode">{mode}</span>
+          <span><span data-i18n="inputLabel"></span> <b>{sources}</b></span>
+          <span><span data-i18n="doneLabel"></span> <b>{total}</b></span>
+          <span><span data-i18n="errorLabel"></span> <b>{errors}</b></span>
+        </div>
+      <div class="average"><div><small data-i18n="kpiAvg"></small><b>{avg_score_txt}</b></div>
+        <em style="--value:{avg_score or 0}%">{batch_grade}</em></div>
+      </section>
       <div class="actions">
         <button id="copyKeepBtn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9z M15 6V3H4v13h2"/></svg><span data-i18n="btnCopyKeep"></span></button>
         <button id="exportCsvBtn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span data-i18n="btnExportCsv"></span></button>
@@ -539,18 +549,6 @@ def build_html_report(
       </div>
     </header>
     {partial_notice}
-    <section class="mast">
-      <div><h1 data-i18n="title"></h1>
-        <div class="byline" id="processingCounts">
-          <span class="mode">{mode}</span>
-          <span><span data-i18n="inputLabel"></span> <b>{sources}</b></span>
-          <span><span data-i18n="doneLabel"></span> <b>{total}</b></span>
-          <span><span data-i18n="errorLabel"></span> <b>{errors}</b></span>
-        </div>
-      </div>
-      <div class="average"><div><small data-i18n="kpiAvg"></small><b>{avg_score_txt}</b></div>
-        <em style="--value:{avg_score or 0}%">{batch_grade}</em></div>
-    </section>
     <nav class="filters" aria-label="Photo filters">
       <button data-filter="all" style="--tone:var(--gold)" aria-pressed="true" class="active"><span data-i18n="filterAll"></span><b>{len(items)}</b></button>
       <button data-filter="keep" style="--tone:var(--keep)" aria-pressed="false"><span data-i18n="filterKeep"></span><b>{kept}</b><small>{percent(keep_pct)}</small></button>
@@ -564,10 +562,10 @@ def build_html_report(
       <i style="width:{rev_pct}%;background:var(--review)"></i>
       <i style="width:{rej_pct}%;background:var(--reject)"></i>
     </div>
-    <select id="warningFilter" class="sort-select"></select>
     <div class="toolbar">
       <div class="tools">
         <label class="search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0"/></svg><input type="search" id="searchInput" aria-label="Search photos"/></label>
+        <select id="warningFilter" class="sort-select"></select>
         <select class="sort-select" id="sortSelect">
           <option value="index" data-i18n="sortOrig">Sort: Original Order</option>
           <option value="score-desc" data-i18n="sortHigh">Sort: Highest Score</option>
@@ -580,8 +578,9 @@ def build_html_report(
       </div>
       <div class="tuning">
         <div class="view" role="group" aria-label="Preview size">
+          <button data-size="wide" aria-pressed="true"><svg aria-hidden="true" width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="16" height="12" rx="2"/><path d="M8 2v12m2-8h5m-5 4h4"/></svg><span data-i18n="wide"></span></button>
           <button data-size="small" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="15.80" width="3.40" height="3.40" rx=".7"/></svg></button>
-          <button data-size="medium" aria-pressed="true"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="14.13" width="5.07" height="5.07" rx=".7"/></svg></button>
+          <button data-size="medium" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="14.13" width="5.07" height="5.07" rx=".7"/></svg></button>
           <button data-size="large" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="8.40" height="8.40" rx=".7"/><rect x="10.80" y="0.80" width="8.40" height="8.40" rx=".7"/><rect x="0.80" y="10.80" width="8.40" height="8.40" rx=".7"/><rect x="10.80" y="10.80" width="8.40" height="8.40" rx=".7"/></svg></button>
         </div>
         <nav class="pager" aria-label="Pages">
@@ -623,7 +622,7 @@ def build_html_report(
 
     const I18N = {{
       'en': {{
-        title: 'Photo review', inputLabel: 'Inputs', doneLabel: 'Analyzed', errorLabel: 'Errors', fitLabel: 'Fill', showStats: 'Analysis', details: 'Details', emptyLabel: 'No matching photos', small: 'Compact', medium: 'Standard', large: 'Large',
+        title: 'Photo review', wide: 'Side by side', inputLabel: 'Inputs', doneLabel: 'Analyzed', errorLabel: 'Errors', fitLabel: 'Fill', showStats: 'Analysis', details: 'Details', emptyLabel: 'No matching photos', small: 'Compact', medium: 'Standard', large: 'Large',
         batchGrade: 'GRADE', modeLabel: 'MODE', distTitle: 'Batch Quality Distribution',
         btnCopyKeep: 'Copy keep list', btnExportCsv: 'Export CSV',
         kpiTotal: 'Total Audited', kpiKeep: 'Keep (Publish)', kpiReview: 'Review', kpiReject: 'Reject (Cull)',
@@ -701,7 +700,7 @@ def build_html_report(
         }}
       }},
       'zh-TW': {{
-        title: '相片審閱', inputLabel: '輸入', doneLabel: '已分析', errorLabel: '讀取失敗', fitLabel: '填滿相框', showStats: '全部分析', details: '詳細分析', emptyLabel: '沒有符合條件的相片', small: '緊密', medium: '標準', large: '大圖',
+        title: '相片篩選與分析', wide: '橫排', inputLabel: '輸入', doneLabel: '已分析', errorLabel: '讀取失敗', fitLabel: '填滿相框', showStats: '全部分析', details: '詳細分析', emptyLabel: '沒有符合條件的相片', small: '緊密', medium: '標準', large: '大圖',
         batchGrade: '總評級', modeLabel: '模式', distTitle: '批次質素分佈比例',
         btnCopyKeep: '複製保留清單', btnExportCsv: '匯出 CSV',
         kpiTotal: '審核總數', kpiKeep: '保留 (可發佈)', kpiReview: '待覆核', kpiReject: '淘汰 (篩走)',
@@ -779,7 +778,7 @@ def build_html_report(
         }}
       }},
       'zh-CN': {{
-        title: '照片审阅', inputLabel: '输入', doneLabel: '已分析', errorLabel: '读取失败', fitLabel: '填满相框', showStats: '全部分析', details: '详细分析', emptyLabel: '没有符合条件的照片', small: '紧凑', medium: '标准', large: '大图',
+        title: '照片筛选与分析', wide: '横排', inputLabel: '输入', doneLabel: '已分析', errorLabel: '读取失败', fitLabel: '填满相框', showStats: '全部分析', details: '详细分析', emptyLabel: '没有符合条件的照片', small: '紧凑', medium: '标准', large: '大图',
         batchGrade: '总评级', modeLabel: '模式', distTitle: '批次质量分布比例',
         btnCopyKeep: '复制保留清单', btnExportCsv: '导出 CSV',
         kpiTotal: '审核总数', kpiKeep: '保留 (可发布)', kpiReview: '待复核', kpiReject: '淘汰 (剔除)',
@@ -857,7 +856,7 @@ def build_html_report(
         }}
       }},
       'ja': {{
-        title: '写真レビュー', inputLabel: '入力', doneLabel: '分析済み', errorLabel: 'エラー', fitLabel: '枠に合わせる', showStats: '全ての分析', details: '分析詳細', emptyLabel: '該当する写真はありません', small: '小', medium: '標準', large: '大',
+        title: '写真セレクト', wide: '横並び', inputLabel: '入力', doneLabel: '分析済み', errorLabel: 'エラー', fitLabel: '枠に合わせる', showStats: '全ての分析', details: '分析詳細', emptyLabel: '該当する写真はありません', small: '小', medium: '標準', large: '大',
         batchGrade: '総合評価', modeLabel: 'モード', distTitle: 'バッチ品質分布',
         btnCopyKeep: '採用リストをコピー', btnExportCsv: 'CSV出力',
         kpiTotal: '監査枚数', kpiKeep: '採用 (公開可)', kpiReview: '要確認', kpiReject: '不採用 (除外)',
