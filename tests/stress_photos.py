@@ -89,6 +89,15 @@ class Actor:
         if key == 'PROGRESS' and value['saved'] % 50 == 0 and value['phase'] == 'analysis':
             print('saved', value['saved'], 'RSS MiB', resident_mib(), flush=True)
 
+    async def open_key_value_store(self):
+        return self
+
+    async def delete_value(self, key):
+        (JOURNAL / key).unlink(missing_ok=True)
+
+    async def record_exists(self, key):
+        return (JOURNAL / key).exists()
+
     async def push_data(self, rows):
         assert len(rows) <= 25
         for row in rows:
@@ -98,8 +107,11 @@ class Actor:
         self.published += len(rows)
 
 
-client = httpx.AsyncClient
-main.httpx.AsyncClient = lambda **kw: client(transport=httpx.MockTransport(serve), **kw)
+from src import download as network
+async def fixture_address(url):
+    return '93.184.216.34'
+network.resolve_public = fixture_address
+main.public_client = lambda: httpx.MockTransport(serve)
 main.Actor = Actor()
 asyncio.run(main.main())
 s = json.loads((JOURNAL / 'SUMMARY').read_text())

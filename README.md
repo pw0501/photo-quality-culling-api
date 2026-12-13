@@ -2,7 +2,40 @@
 
 Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-## Photography review · v1.5
+## Before you run · v1.6
+
+**Back up the originals. Always inspect them before deleting, editing, publishing or making business decisions.** The Actor neither modifies nor deletes your source images. Keep, review, reject, duplicate, composition and editing suggestions are automated estimates. An important image can be rejected and a poor image can pass. Scores do not establish authenticity, ownership, consent, technical suitability or marketplace acceptance.
+
+Submit only files and links you may lawfully access and process. Obtain any required permissions for identifiable people, customer images and copyrighted work. Do not submit credentials, confidential records or images you lack permission to process. For sensitive work, remove unnecessary metadata before upload and enable **Privacy mode**.
+
+### Privacy notice and controls
+
+The Actor processes your inputs on Apify to download, score, group and return the requested images and results. Source hosts receive download requests. Image analysis uses local libraries inside the Actor and does not send images to an external AI service. Apify hosts the run and storage. This Actor does not sell inputs or use them for model training. Access to results depends on the running account, resource permissions and any support sharing or signed links.
+
+| Control | Default | Effect |
+| --- | --- | --- |
+| `privacyMode` | Off | When enabled, use numbered source and archive references, alias SKU/variant groups and omit EXIF fields, face checks, hashes and reusable links from published results. Overrides GPS and HTML options, skips previews and forces checkpoint cleanup. Review by `sourceIndex` and `archiveIndex` (1-based, supported entries in archive order). Group recommendations without reusable URLs require manual review. |
+| `cleanupCheckpoints` | On | After final outputs and the terminal marker are saved, remove this run’s `ANALYSIS-*` records, including for a completed all-error batch. The small `PROGRESS` record retains a fingerprint, progress and billing counts for recovery protection. |
+| `generateReport` | On | The standalone HTML can include every thumbnail, filename, camera details and product labels. Filtering does not remove other images from the file. Disable to omit HTML and thumbnails. |
+| `includeGps` | Off | Opt in only if authorized. Other EXIF fields such as date, camera and lens may still appear in standard mode. Disabling location extraction does not strip the original file. |
+
+In both modes, Apify may retain the original input, upload references, files, logs, Dataset, progress and summaries. During analysis, recovery batches contain provisional rows and hashes, and can include previews in standard mode. Temporary downloads close after processing. If the run stops unexpectedly, recovery batches can remain. Check `PROGRESS.cleaned` for confirmed cleanup. If cleanup failed after delivery, resume the same run to retry cleanup without resending confirmed charges. No cross-run deduplication is promised.
+
+**Keep reports, CSV files and signed links private.** [Apify resource access](https://docs.apify.com/account/collaboration/general-resource-access) allows a signed record link to work without sign-in while the record exists. Use Restricted access, a dedicated upload store and minimum read permissions. Do not include private run URLs in public issues. Sharing a run for support can give its developer access to input and outputs. The viewer stores language preference locally where supported.
+
+**Retention and removal.** [Apify storage rules](https://docs.apify.com/storage) depend on the account plan. Unnamed storage normally expires under that plan. Named storage persists until removed. Check the owning account’s Console for run and storage settings. When no longer needed, the owner can remove the relevant Dataset, key-value records (including INPUT, REPORT.html, SUMMARY, OUTPUT and leftover recovery data) and separately managed uploads, subject to legal obligations. Review the scope first. Removing recovery data prevents safe resumption. Removing cloud records does not recall downloaded files or third-party copies. For access, correction, return, deletion or incident requests, contact the creator through the Creator profile on the Actor listing or [Apify support](https://apify.com/contact) for platform data. Use a private channel and provide only the minimum reference needed.
+
+**URL and file safety.** Downloads and redirects are limited to public HTTP(S) endpoints on ports 80 and 443. Prefer HTTPS. HTTPS downgrades, embedded login details, compressed HTTP responses and more than five redirects are rejected. Use a standard ZIP with stored or deflated entries. Use plain XLSX data without formulas in the imported columns, macros, external links or embedded binaries. Avoid formula-like SKU and variant prefixes. Import untrusted spreadsheet columns as text even when using escaped CSV exports.
+
+Direct URLs with query strings, fragments or parameters are withheld from new result links. Such items use numbered labels. Product recommendations require a reusable URL. The original link can still exist in the input, source system or workbook. Never put secrets in filenames, URL paths, product fields or API inputs. Use privacy mode to suppress filenames and public paths in results.
+
+### Disclaimer and applicable terms
+
+The service provides decision support. Accuracy, availability, security, error-free operation and fitness for a particular use are not guaranteed to the extent permitted by applicable law. The applicable agreement governs warranties, remedies, limitations of liability and data protection obligations. On Apify Store, see the [Standard Actor Contract](https://docs.apify.com/legal/standard-actor-contract) where applicable. This notice supplements the applicable agreement and preserves mandatory rights. It does not replace that agreement or exclude any liability that cannot lawfully be limited.
+
+Before starting a paid run, review the Pricing tab and set a spending limit. Successfully analyzed duplicates and rejected images count. A new run can incur new charges. See Limits and billing below.
+
+## Photography review · v1.6
 
 Use the warning menu above search in REPORT.html to review a batch. Open any preview to switch between Original (unmarked preview), Exposure, Thirds, Level, Subject and Detail. The offline viewer uses normalized guides on a preview. It never rotates or edits the input.
 
@@ -11,9 +44,9 @@ Use the warning menu above search in REPORT.html to review a batch. Open any pre
 - Subject marks the estimated foreground or visual saliency center. Thirds distance uses coordinates normalized by width and height. Edge contact is checked for isolated products. Optional `checkHeadroom` defaults to true and estimates clearance above the largest detected frontal face locally. Under 3% prompts review. It does not identify people. Hair, hats and profiles can mislead the estimate. Detail marks strong local edges, not camera AF points.
 - `photographyWarnings` and the summary counts `photographyReviewCount` and `photographyWarningCounts` are advisory and independent of grade, verdict and global exposure. The report filter also includes existing global over/underexposure alerts. Use the dataset for per-region measurements and CSV for key figures. Start a new run for this release.
 
-## Try it · v1.5
+## Try it · v1.6
 
-Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.5` and the Console assigns a separate build number.
+Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.6` and the Console assigns a separate build number.
 
 Leave `imageUrls` set to `["example"]` to run four synthetic photos. Open **Image decisions** for per-photo scores or **Visual report** for previews. The sample incurs no image analysis events. The Actor ignores the example marker when you supply real images. Empty API input fails with a message.
 
@@ -74,12 +107,12 @@ Inputs are combined. Avoid sending the same image through multiple inputs. Each 
 
 1. Download the raw [workflow JSON](https://github.com/pw0501/photo-quality-culling-api/blob/main/workflows/photo-review.json) and choose **Import from File** in n8n.
 2. Replace the sample row with your own data or connect a feed returning the same fields. The manual workflow blocks the placeholder and accepts up to 50 photos per batch.
-3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.5. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
+3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.6. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
 4. Start with a small batch you are willing to pay for. The synchronous endpoint reads `OUTPUT`, a copy of `SUMMARY`. Partial and demo results stop the workflow. Download the CSV from the final node and review candidates before publishing. On timeout check the run in Apify before retrying to avoid duplicate charges.
 
 ## Interpret the checks
 
-In v1.5, a colored border is informational by default. The blue label has no penalty. Green indicates passed checks, amber marks items to review and red highlights focus, exposure or file errors. Quality scores retain a continuous resolution component. Listing rules never subtract points. A failed rule sends an otherwise eligible image to review. Check `complianceStatus`, `complianceIssues` and `qualityIssues` in each successful Dataset row.
+In v1.6, a colored border is informational by default. The blue label has no penalty. Green indicates passed checks, amber marks items to review and red highlights focus, exposure or file errors. Quality scores retain a continuous resolution component. Listing rules never subtract points. A failed rule sends an otherwise eligible image to review. Check `complianceStatus`, `complianceIssues` and `qualityIssues` in each successful Dataset row.
 
 The input form offers three independent switches. For a catalog requiring all three checks, include the following fields alongside your sources.
 
@@ -122,9 +155,9 @@ Use the upload picker for private Apify files. Under Limited permissions, select
 
 ## Large batches and recovery
 
-The JPEG decoder requests a reduced raster before pixel loading and orientation correction. Output dimensions and SHA-256 still describe the original image (dimensions account for orientation). The photographic score can shift slightly with the decoder. A memory check can skip exceptionally large images. Other codecs may need full decoding. Previews use a 192 px long edge. For large jobs, start with a single archive and set `maxConcurrency` to 1. Split large catalogs across ZIPs under the per-file limits. Allow enough time for every batch.
+The JPEG decoder requests a reduced raster before pixel loading and orientation correction. Output dimensions and SHA-256 still describe the original image (dimensions account for orientation). The photographic score can shift slightly with the decoder. A memory check can skip exceptionally large images. Other codecs may need full decoding. Preview size varies with batch position. For large jobs, start with a single archive and set `maxConcurrency` to 1. Split large catalogs across ZIPs under the per-file limits. Allow enough time for every batch.
 
-- Check `PROGRESS` in the run's default key-value store. Every 10 processed rows the Actor saves provisional results and previews under `ANALYSIS-0000`, `ANALYSIS-0001`, etc. The progress record includes process RSS, the current archive's remaining count and estimated seconds. Estimates exclude future archives, global ranking and export. Treat checkpoint records as private. They can contain filenames, URLs, EXIF and previews.
+- Check `PROGRESS` in the run's default key-value store. Every 10 processed rows the Actor saves provisional results and previews under `ANALYSIS-0000`, `ANALYSIS-0001`, etc. The progress record includes process RSS, the current archive's remaining count and estimated seconds. Estimates exclude future archives, global ranking and export. Treat checkpoint records as private until cleanup finishes. They can contain filenames, URLs, EXIF and previews.
 - For an interrupted analysis, resume the **same run** with its original input, storage and code. During analysis the Actor downloads sources again and checks saved file hashes before skipping completed work. Keep sources accessible and unchanged. Up to nine unsaved rows may need recomputation. A fresh run has independent storage and may charge again. A completed partial run caused by a budget limit is final.
 - After global ranking, the Actor publishes up to 25 rows per batch. Confirmed batches are skipped on recovery. If `PROGRESS.pending` remains set after termination, automatic recovery stops. Check Dataset rows and event receipts before any manual retry. Dataset writes and billing are separate from checkpoint updates, so exactly-once delivery cannot be guaranteed across network failures or separate runs.
 - Run `python -m pytest -q` for regression checks. The GitHub Actions load tests use 24 MP generated JPEGs, a local HTTP transport, simulated storage, real ZIP extraction and the HTML report. Their elapsed times include image generation and do not predict Apify costs.

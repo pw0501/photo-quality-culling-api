@@ -5,12 +5,19 @@ import zipfile
 import httpx
 import pytest
 
-from src import main
+from src import main, download as network
 from src.catalog import Source
 from src.download import download, MIB, describe_error
 from src.samples import generate_example_images
 
 URL = 'https://api.apify.com/v2/key-value-stores/Example123/records/test.zip'
+
+
+@pytest.fixture(autouse=True)
+def offline_dns(monkeypatch):
+    async def resolve(url):
+        return '93.184.216.34'
+    monkeypatch.setattr(network, 'resolve_public', resolve)
 
 
 def test_upload_permissions_and_redirects(monkeypatch):
@@ -19,12 +26,12 @@ def test_upload_permissions_and_redirects(monkeypatch):
 
     def respond(req):
         requests.append(req.headers.get('authorization'))
-        if str(req.url) == URL:
+        if req.headers['host'] == 'api.apify.com' and req.url.scheme == 'https' and not req.url.query:
             return httpx.Response(302, headers={'location': 'https://cdn.test/data'})
         return httpx.Response(200, content=b'test')
 
     async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        async with httpx.MockTransport(respond) as client:
             for url, upload in [(URL, True), (URL, False), (URL.replace('.com/', '.com.example/'), True),
                                 (URL.replace('https:', 'http:'), True), (URL+'?signature=test', True)]:
                 with await download(client, url, upload=upload) as f:
@@ -37,7 +44,7 @@ def test_upload_permissions_and_redirects(monkeypatch):
 def test_safe_download_errors(status):
     async def run():
         transport = httpx.MockTransport(lambda r: httpx.Response(status, content=b'abc'))
-        async with httpx.AsyncClient(transport=transport) as client:
+        async with transport as client:
             with pytest.raises((ValueError, httpx.HTTPStatusError)) as e:
                 await download(client, URL+'?signature=sensitive', max_bytes=2)
             reason = describe_error(e.value)
@@ -71,7 +78,7 @@ def test_stream_large_archive(tmp_path, monkeypatch):
             assert request.headers.get('authorization') == 'Bearer mock-only'
             return httpx.Response(200, stream=Stream())
         transport = httpx.MockTransport(serve)
-        async with httpx.AsyncClient(transport=transport) as client:
+        async with transport as client:
             with await download(client, URL, upload=True) as f:
                 assert f.seek(0, io.SEEK_END) > 835 * MIB
                 f.seek(0)

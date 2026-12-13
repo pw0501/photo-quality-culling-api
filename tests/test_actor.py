@@ -60,6 +60,15 @@ class Run:
     async def set_value(self, key, value, **kwargs):
         self.store[key] = json.loads(json.dumps(value))
 
+    async def open_key_value_store(self):
+        return self
+
+    async def record_exists(self, key):
+        return key in self.store
+
+    async def delete_value(self, key):
+        self.store.pop(key, None)
+
     log = SimpleNamespace(info=lambda *args: None)
 
 
@@ -249,15 +258,17 @@ def test_upload_access_denied_is_redacted(monkeypatch):
     actor = Run({'uploadedFiles': [url]})
     monkeypatch.setattr(main, 'Actor', actor)
     monkeypatch.setenv('APIFY_TOKEN', 'test-only-secret')
-    original = httpx.AsyncClient
+    from src import download as network
+    async def resolve(url):
+        return '93.184.216.34'
+    monkeypatch.setattr(network, 'resolve_public', resolve)
     seen = []
 
     def deny(request):
         seen.append(request.headers.get('authorization'))
         return httpx.Response(403)
 
-    monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: original(
-        **kwargs, transport=httpx.MockTransport(deny)))
+    monkeypatch.setattr(main, 'public_client', lambda: httpx.MockTransport(deny))
     with pytest.raises(RuntimeError, match='HTTP 403'):
         asyncio.run(main.main())
     assert seen == ['Bearer test-only-secret']
@@ -373,3 +384,107 @@ def test_storage_permissions():
     validate_upload_selection({'uploadedFiles': [url], 'uploadStoreIds': ['Test1']})
     with pytest.raises(ValueError, match='matching'):
         validate_upload_selection({'productWorkbook': url, 'uploadStoreIds': ['Test2']})
+
+
+def test_private_archive_minimizes_outputs_and_forces_cleanup(execute):
+    actor = execute({'uploadedFiles': ['https://test/batch.zip'], 'privacyMode': True,
+                     'generateReport': True, 'includeGps': True, 'cleanupCheckpoints': False})
+    summary = actor.store['SUMMARY']
+    assert summary['privacyMode'] and summary['reportKey'] is None and not summary['previewCount']
+    assert 'REPORT.html' not in actor.store
+    assert actor.store['PROGRESS']['cleaned'] and not any(k.startswith('ANALYSIS-') for k in actor.store)
+    assert {row['archiveIndex'] for row in actor.rows} == {1, 2, 3}
+    assert all(row['sourceIndex'] == 1 and row['sourceType'] == 'archive' for row in actor.rows)
+    output = json.dumps([actor.store, actor.rows])
+    for value in ['folder/', 'batch.zip', 'https://test', 'data:image', 'archivePath', 'sha256',
+                  'gpsLatitude', 'cameraModel', 'dateTaken', 'perceptualHash', 'faceBox']:
+        assert value not in output
+
+
+def test_private_catalog(execute):
+    actor = execute({'products': [
+        {'sku': 'Confidential', 'variantId': 'private-red', 'imageUrls': ['https://test/0'] * 2},
+        {'sku': 'Confidential', 'variantId': 'private-blue', 'imageUrl': 'https://test/1'}],
+        'privacyMode': True})
+    output = json.dumps([actor.store, actor.rows])
+    assert all(k not in output for k in ('Confidential', 'private-red', 'private-blue', 'https://test'))
+    assert [r['sku'] for r in actor.rows] == ['group-0001', 'group-0001', 'group-0002']
+    assert all(r['needsReview'] for r in actor.store['SUMMARY']['products'])
+    assert len(actor.events) == 3
+
+
+def test_sensitive_links_withheld_even_from_errors_and_checkpoints(monkeypatch, photos):
+    actor = Run({'products': [{'sku': 'group', 'imageUrls': [
+        'https://test/client.jpg?signature=private-value', 'https://test/bad#private-value']}],
+        'cleanupCheckpoints': False})
+    monkeypatch.setattr(main, 'Actor', actor)
+
+    async def download(client, url, **kwargs):
+        return photos[0] if 'client' in url else b'bad'
+
+    monkeypatch.setattr(main, '_download_bytes', download)
+    asyncio.run(main.main())
+    assert 'ANALYSIS-0000' in actor.store and 'REPORT.html' in actor.store
+    assert all(not r['sourceUrl'] for r in actor.rows)
+    assert actor.store['SUMMARY']['products'][0]['needsReview']
+    for secret in ('private-value', 'client.jpg', 'https://test/'):
+        assert secret not in json.dumps([actor.rows, actor.store])
+
+
+def test_cleanup_resume_never_republishes(monkeypatch, execute):
+    actor = Run({'imageUrls': ['https://test/0']})
+    monkeypatch.setattr(main, 'Actor', actor)
+    delete = actor.delete_value
+
+    async def fail_cleanup(key):
+        assert key == 'ANALYSIS-0000' and actor.store['PROGRESS']['phase'] == 'complete'
+        # A backend that acknowledges a delete but still exposes the record.
+        return None
+
+    actor.delete_value = fail_cleanup
+    with pytest.raises(main.ProgressError, match='Cleanup incomplete'):
+        asyncio.run(main.main())
+    assert 'ANALYSIS-0000' in actor.store
+    actor.delete_value = delete
+    asyncio.run(main.main())
+    assert actor.store['PROGRESS']['cleaned'] and 'ANALYSIS-0000' not in actor.store
+    assert len(actor.rows) == len(actor.events) == 1
+
+
+def test_payment_limit_recheck_before_write(monkeypatch, execute):
+    actor = Run({'imageUrls': ['https://test/0']})
+    monkeypatch.setattr(main, 'Actor', actor)
+    remaining = iter([1, 0])
+    actor.calculate_max_event_charge_count_within_limit = lambda name: next(remaining)
+    with pytest.raises(main.ProgressError, match='available budget'):
+        asyncio.run(main.main())
+    assert not actor.rows and not actor.events
+    actor.prices['image-analyzed'] = 0.004
+    actor.calculate_max_event_charge_count_within_limit = lambda name: 1
+    with pytest.raises(main.ProgressError, match='Pricing changed'):
+        asyncio.run(main.main())
+    assert not actor.rows and not actor.events
+
+
+def test_partial_receipt_stops_resubmission(monkeypatch, execute):
+    actor = Run({'imageUrls': ['https://test/0']})
+    monkeypatch.setattr(main, 'Actor', actor)
+    push = actor.push_data
+
+    async def partial(*args, **kwargs):
+        await push(*args, **kwargs)
+        return SimpleNamespace(charged_count=0)
+
+    actor.push_data = partial
+    with pytest.raises(main.ProgressError, match='Partial charge'):
+        asyncio.run(main.main())
+    with pytest.raises(main.ProgressError, match='Unconfirmed'):
+        asyncio.run(main.main())
+    assert len(actor.events) == 1 and 'ANALYSIS-0000' in actor.store
+
+
+def test_reject_formula_and_invalid_privacy_flags(execute):
+    with pytest.raises(ValueError, match='plain text'):
+        execute({'productCsv': 'sku,imageUrl\n=1+1,https://test/0'})
+    with pytest.raises(ValueError, match='boolean'):
+        execute({'imageUrls': ['example'], 'privacyMode': 'false'})

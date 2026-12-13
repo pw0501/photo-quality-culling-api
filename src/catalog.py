@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import csv
 import io
-import zipfile
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
 from apify import Actor
+
+from .archives import open_archive
 
 MAX_SOURCES = 1000
 
@@ -37,6 +38,9 @@ def _product(row: dict) -> list[Source]:
     urls = _list(row.get('imageUrls') or row.get('imageUrl') or [])
     if not sku or not urls:
         raise ValueError('Each product needs a non-empty sku and imageUrls or imageUrl.')
+    if any(len(v) > 256 or v.lstrip().startswith(tuple('=+-@＝＋－＠')) or
+           any(ord(c) < 32 for c in v) for v in (sku, variant or '')):
+        raise ValueError('Use short, plain text SKU and variant identifiers without formula prefixes.')
     return [Source(url, sku, variant) for url in urls]
 
 
@@ -44,11 +48,13 @@ def excel_products(raw: bytes) -> list[dict]:
     """Read plain values from the first worksheet, with bounded archive expansion."""
     from openpyxl import load_workbook
 
-    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+    if len(raw) > 5 * 1024 * 1024:
+        raise ValueError('Workbook exceeds 5 MiB.')
+    with open_archive(io.BytesIO(raw), max_entries=500) as archive:
         members = archive.infolist()
         if len(members) > 500 or sum(i.file_size for i in members) > 32 * 1024 * 1024:
             raise ValueError('Workbook exceeds 32 MiB expanded or 500 archive members.')
-        if any(i.filename.lower().endswith('vbaproject.bin') for i in members):
+        if any(i.filename.lower().endswith('.bin') or i.filename.lower().startswith('xl/externallinks/') for i in members):
             raise ValueError('Use a macro-free .xlsx workbook.')
     book = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     try:
@@ -65,7 +71,7 @@ def excel_products(raw: bytes) -> list[dict]:
                 raise ValueError('Workbook exceeds 1,000 data rows.')
             if not cells or all(c.value is None for c in cells):
                 continue
-            if any(cells[i].data_type in ('f', 'e') for i in fields.values()):
+            if any(cell.data_type in ('f', 'e') for cell in cells):
                 raise ValueError(f'Use plain values in worksheet row {number}.')
             products.append({key: cells[i].value for key, i in fields.items()})
         if not products:
@@ -111,8 +117,10 @@ async def input_sources(data: dict) -> list[Source]:
             return [Source(url, sample=raw) for url, raw in generate_example_images()]
         raise ValueError('Provide photos, product rows or image URLs. Use ["example"] for the demo.')
     for source in sources:
+        if len(source.url) > 8192 or any(ord(c) < 32 for c in source.url):
+            raise ValueError('Invalid source URL.')
         parsed = urlparse(source.url)
-        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None:
             raise ValueError('Expected HTTP or HTTPS image URLs.')
     return sources
 

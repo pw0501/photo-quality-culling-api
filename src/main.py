@@ -7,19 +7,18 @@ from dataclasses import replace
 from collections import Counter
 import io
 import hashlib
-import struct
 from contextlib import ExitStack
 import os
 import zipfile
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-import httpx
 from apify import Actor
 
 from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
 from .catalog import Source, excel_products, input_sources, rank_products
-from .download import validate_upload_selection, MIB, describe_error, download as _download_bytes
+from .archives import open_archive as _open_archive
+from .download import public_client, validate_upload_selection, MIB, describe_error, download as _download_bytes
 from .progress import Progress, ProgressError
 from .report import build_html_report
 
@@ -28,13 +27,34 @@ SUPPORTED_IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp
 CHARGE_EVENT_NAME = 'image-analyzed'
 
 
-def _display_name_from_url(url: str) -> str:
-    """Return a clean filename for Apify uploaded file URLs, or keep full URL for external links."""
-    parsed = urlparse(url)
-    if parsed.hostname == 'api.apify.com' and '/records/' in parsed.path:
-        base = unquote(parsed.path.rsplit('/records/', 1)[-1])
-        return base or url
-    return url
+def _reference(source, number, private):
+    # Only ordinary public image links can be returned as reusable URLs.
+    parsed = urlparse(source.url)
+    fallback = f'source-{number:04}'
+    if private:
+        return fallback, None
+    if source.sample is not None:
+        return source.url, None
+    if (parsed.query or parsed.fragment or parsed.username is not None or parsed.params
+            or any(c in unquote(parsed.path) for c in '?#;')):
+        return fallback, None
+    if source.upload or (parsed.hostname or '').rstrip('.') == 'api.apify.com':
+        base = unquote(parsed.path.rsplit('/', 1)[-1])
+        if (not base or any(c in base for c in '/\\?#') or any(ord(c) < 32 for c in base)
+                or base.lstrip().startswith(tuple('=+-@＝＋－＠'))):
+            return fallback, None
+        return base, None
+    return source.url, source.url
+
+
+def _private_sources(sources):
+    groups = {}
+    for source in sources:
+        if source.sku:
+            key = (source.sku, source.variant)
+            alias = groups.setdefault(key, f'group-{len(groups)+1:04}')
+            source = replace(source, sku=alias, variant=None)
+        yield source
 
 
 def _is_zip_payload(url: str, data: bytes) -> bool:
@@ -48,22 +68,6 @@ MAX_ZIP_BYTES = 3072 * MIB
 MAX_ZIP_IMAGES = 1000
 MAX_IMAGES = 1000
 MAX_PREVIEWS = MAX_IMAGES
-
-
-def _open_archive(stream):
-    # Bound metadata before ZipFile allocates its member index. Ordinary ZIP only.
-    stream.seek(0, 2)
-    end = stream.tell()
-    stream.seek(max(0, end - 65557))
-    tail = stream.read()
-    offset = tail.rfind(b'PK\x05\x06')
-    if offset < 0 or len(tail) - offset < 22:
-        raise zipfile.BadZipFile()
-    entries, directory = struct.unpack_from('<HI', tail, offset + 10)
-    if entries > 4096 or directory > 4 * MIB or tail[max(0, offset-20):offset-16] == b'PK\x06\x07':
-        raise ValueError('ZIP index too large or ZIP64 / ZIP 目錄過大或使用 ZIP64，請分拆')
-    stream.seek(0)
-    return zipfile.ZipFile(stream)
 
 
 def _zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
@@ -169,16 +173,16 @@ def _image_budget(demo: bool) -> int | None:
 
 
 async def _process_source(source: Source, raw: Any, config: AuditConfig,
-                          limit: int, previews: int, row_limit: int, progress=None) -> tuple[list[dict], dict, int]:
+                          limit: int, previews: int, row_limit: int, progress=None, source_number=1) -> tuple[list[dict], dict, int]:
     """Read ZIP entries one at a time. Return rows, thumbnails and known skipped entries."""
-    label = _display_name_from_url(source.url) if source.upload else source.url
+    label, public_url = _reference(source, source_number, config.privacy_mode)
     rows: list[dict] = []
     thumbs: dict[str, str] = {}
 
     async def analyze(name: str, raw: bytes) -> dict:
         if len(raw) > MAX_SINGLE_IMAGE_BYTES:
             raise ValueError('Image exceeds the 50 MiB limit.')
-        with_preview = len(thumbs) < previews
+        with_preview = not config.privacy_mode and len(thumbs) < previews
         # Spend the preview budget on small batches, keeping long reports bounded.
         position = progress.index if progress else len(thumbs)
         edge = 640 if position < 60 else 384 if position < 180 else 192
@@ -193,7 +197,8 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
         kind = ('demo' if source.sample is not None else 'archive' if 'archivePath' in item
                 else 'upload' if source.upload else 'url')
         item.update(sku=source.sku, variantId=source.variant, sourceType=kind,
-                    sourceUrl=source.url if kind == 'url' else None, productRank=None)
+                    sourceUrl=public_url if kind == 'url' else None, productRank=None,
+                    sourceIndex=source_number)
         return item
 
     async def process(name, payload, member=None, remaining=None):
@@ -214,7 +219,8 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
             if isinstance(payload, bytes):
                 digest = hashlib.sha256(payload).hexdigest()
         if member:
-            item['archivePath'] = member.filename
+            item['archivePath'] = None if config.privacy_mode else member.filename
+            item['archiveIndex'] = len(rows) + 1
         identify(item)
         if progress:
             await progress.record(item, thumbs.get(name), digest, remaining)
@@ -237,7 +243,8 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
                 for member in members:
                     if successes >= limit or len(rows) >= row_limit:
                         break
-                    name = f'{label}/{member.filename}'
+                    suffix = f'image-{len(rows)+1:04}' if config.privacy_mode else member.filename
+                    name = f'{label}/{suffix}'
                     try:
                         if member.file_size > MAX_SINGLE_IMAGE_BYTES:
                             raise ValueError('ZIP image exceeds 50 MiB / 單張圖片過大')
@@ -274,7 +281,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
         raise ValueError('maxDownloadMiB must be between 1 and 2048')
     position = skipped = successes = 0
     remaining = MAX_IMAGES
-    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.5'}) as client:
+    async with public_client() as client:
         while position < len(sources) and remaining:
             allowance = remaining if budget is None else min(remaining, budget - successes)
             if allowance <= 0:
@@ -292,7 +299,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
                     if source.sample is not None:
                         return source.sample
                     result = await _download_bytes(client, source.url, max_bytes=download_limit * MIB,
-                                                   upload=source.upload)
+                                                   upload=source.upload, timeout=timeout)
                     if hasattr(result, 'close'):
                         stack.callback(result.close)
                     return result
@@ -306,7 +313,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
                     if allowance <= 0:
                         break
                     rows, images, omitted = await _process_source(
-                        source, raw, config, allowance, previews - len(thumbs), remaining, progress,
+                        source, raw, config, allowance, previews - len(thumbs), remaining, progress, position + 1,
                     )
                     results.extend(rows)
                     thumbs.update(images)
@@ -321,15 +328,25 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
 async def main() -> None:
     async with Actor:
         data = await Actor.get_input() or {}
+        for key in ('privacyMode', 'cleanupCheckpoints', 'generateReport', 'includeGps'):
+            if key in data and type(data[key]) is not bool:
+                raise ValueError(f'{key} must be a boolean.')
+        private = data.get('privacyMode', False)
+        if private:
+            data = dict(data, includeGps=False, checkHeadroom=False, generateReport=False,
+                        cleanupCheckpoints=True)
         validate_upload_selection(data)
         workbook = data.get('productWorkbook')
         if workbook:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with public_client() as client:
                 try:
                     raw = await _download_bytes(client, workbook, max_bytes=5 * MIB, upload=True, workbook=True)
                 except Exception as exc:
                     raise ValueError(describe_error(exc)) from None
-            products = await asyncio.to_thread(excel_products, raw)
+            try:
+                products = await asyncio.to_thread(excel_products, raw)
+            except Exception:
+                raise ValueError('Invalid workbook. Supply a small macro-free XLSX with plain values.') from None
             data = {**data, 'products': [*(data.get('products') or []), *products]}
         sources = await input_sources(data)
         demo = sources[0].sample is not None
@@ -338,7 +355,7 @@ async def main() -> None:
         if mode not in ('general', 'ecommerce', 'strict'):
             raise ValueError('Unknown audit mode.')
         config = AuditConfig(
-            mode=mode,
+            mode=mode, privacy_mode=private,
             check_headroom=data.get('checkHeadroom', True),
             min_width=int(data.get('minWidth', 0)),
             min_height=int(data.get('minHeight', 0)),
@@ -359,14 +376,23 @@ async def main() -> None:
         )
         progress = Progress(Actor, sources, data)
         await progress.load()
-        if progress.state['phase'] == 'complete':
+        if private:
+            sources = list(_private_sources(sources))
+        if progress.state['phase'] in ('complete', 'failed'):
+            await progress.cleanup()
+            if progress.state['phase'] == 'failed':
+                raise RuntimeError('No images analyzed. Check the existing summary.')
             Actor.log.info('Already completed, no writes or charges repeated.')
             return
         pricing = Actor.get_charging_manager().get_pricing_info()
         charge = pricing.is_pay_per_event and not demo
+        rate = str(pricing.per_event_prices.get(CHARGE_EVENT_NAME)) if charge else None
+        if 'rate' in progress.state and progress.state['rate'] != rate:
+            raise ProgressError('Pricing changed during recovery. Verify prior receipts.')
+        progress.state['rate'] = rate
+        if 'paid' in progress.state and progress.state['paid'] != charge:
+            raise ProgressError('Pricing changed during recovery.')
         if progress.state['phase'] == 'publish':
-            if progress.state['paid'] != charge:
-                raise ProgressError('Pricing changed during recovery.')
             rows = [entry['row'] for entry in progress.saved]
             thumbnails = {e['row']['url']: e['preview'] for e in progress.saved if e['preview']}
             skipped, pending = progress.state['skipped'], progress.state['unprocessed']
@@ -384,16 +410,29 @@ async def main() -> None:
             row.update(isExactDuplicate=digest in seen, identicalFileCount=copies[digest])
             if digest:
                 seen.add(digest)
+        if private:
+            for row in rows:
+                for field in ('sha256', 'perceptualHash', 'faceBox', 'archivePath', 'cameraMake',
+                              'cameraModel', 'lensModel', 'iso', 'fNumber', 'shutterSpeed',
+                              'focalLengthMm', 'dateTaken', 'hasGps', 'gpsLatitude', 'gpsLongitude'):
+                    row.pop(field, None)
         picks = rank_products(rows)
         successful = [item for item in rows if item['status'] == 'ok']
         errors = [item for item in rows if item['status'] != 'ok']
         published = rows if data.get('includeFailedItems', True) else successful
         if charge:
+            owed = len(successful) - progress.state['charged']
+            if (owed < 0 or (budget is not None and owed > budget)
+                    or progress.state['charged'] != min(progress.state['published'], len(successful))):
+                raise ProgressError('Budget or saved payment count changed. Verify event receipts.')
             await progress.publish(successful, True, CHARGE_EVENT_NAME)
             if data.get('includeFailedItems', True):
                 await progress.publish(errors, False, CHARGE_EVENT_NAME, len(successful))
         else:
             await progress.publish(published, False, CHARGE_EVENT_NAME)
+
+        if progress.state['published'] != len(published) or progress.state['charged'] != (len(successful) if charge else 0):
+            raise ProgressError('Delivery counts do not reconcile. Check Dataset and event receipts.')
 
         def urls(verdict: str) -> list[str]:
             return [i['sourceUrl'] for i in rows if i['verdict'] == verdict and i['sourceUrl']]
@@ -402,7 +441,10 @@ async def main() -> None:
         partial = bool(skipped or pending)
         report = data.get('generateReport', True)
         summary = {
-            'releaseVersion': '1.5',
+            'releaseVersion': '1.6',
+            'privacyMode': private,
+            'cleanupCheckpoints': progress.cleanup_enabled,
+            'reviewNotice': 'Automated estimates only. Back up originals and review manually before deleting, editing or publishing. Keep results and signed links private.',
             'restoredCount': progress.reused,
             'mode': config.mode,
             'demo': demo,
@@ -413,7 +455,7 @@ async def main() -> None:
             'partial': partial,
             'stopReason': ('image_limit' if len(rows) >= MAX_IMAGES else 'budget_limit') if partial else None,
             'analyzedCount': count,
-            'chargedImageCount': count if charge else 0,
+            'chargedImageCount': progress.state['charged'],
             'errorCount': len(errors),
             'keptCount': sum(i['verdict'] == 'keep' for i in successful),
             'reviewCount': sum(i['verdict'] == 'review' for i in successful),
@@ -433,7 +475,8 @@ async def main() -> None:
                 if i['sourceUrl'] and i.get('duplicateGroupId') and i['isBestInGroup']
             ],
             'fileResults': [
-                {'name': i['url'], 'type': i['sourceType'], 'verdict': i['verdict']}
+                {'name': i['url'], 'type': i['sourceType'], 'verdict': i['verdict'],
+                 'sourceIndex': i.get('sourceIndex'), 'archiveIndex': i.get('archiveIndex')}
                 for i in rows if not i['sourceUrl']
             ],
             'products': picks,
@@ -447,9 +490,10 @@ async def main() -> None:
                                      default_lang=data.get('reportLanguage', 'en'))
             thumbnails.clear()
             await Actor.set_value('REPORT.html', html, content_type='text/html; charset=utf-8')
+        progress.state.update(phase='failed' if errors and not successful else 'complete')
+        await progress.persist()
+        await progress.cleanup()
         if errors and not successful:
             raise RuntimeError('No images analyzed / 未能分析任何圖片。Check SUMMARY and Dataset. ' + errors[0]['error'])
-        progress.state.update(phase='complete')
-        await progress.persist()
         Actor.log.info('Analyzed %d images, %d errors, %d product groups, partial=%s.',
                        count, len(errors), len(picks), partial)

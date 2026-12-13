@@ -456,3 +456,12 @@ button:active:not(:disabled) {box-shadow:inset 0 0 0 2px currentColor}
  .actions button,.tools button,.view button,.pager button,.foot-actions button,select,.search,#clearFilters,#photoModes button {min-height:44px}
  .view button,.foot-actions button,.pager button {min-width:44px}
 }
+
+.review-notice {border-block:1px solid var(--line);padding:0 2px;color:var(--muted);font-size:13px}
+.review-notice summary {white-space:normal;overflow-wrap:anywhere;justify-content:space-between;min-height:44px;padding:8px 0;line-height:1.5;list-style:none}
+.review-notice summary::-webkit-details-marker {display:none}
+.review-notice .notice-more {color:var(--gold);flex:none}
+.review-notice .notice-more::after {content:" ＋"}
+.review-notice[open] .notice-more::after {content:" −"}
+.review-notice p {max-width:88ch;line-height:1.7;margin:0 0 12px}
+@media(max-width:600px){.review-notice summary{align-items:flex-start;flex-direction:column;gap:3px}}

@@ -1,9 +1,21 @@
 {
     "title": "Photo quality and product shortlist",
-    "description": "Choose an image source. For per-variant recommendations, supply product rows and select E-Commerce mode.",
+    "description": "Automated estimates can be wrong. Back up originals and review before deleting, editing or publishing. Submit only authorized images. Results and signed links can expose previews or metadata. See README for privacy, storage, billing and applicable terms. 相片評分可能誤判，請備份原相並於刪除或發佈前人工覆核。只可提交有權處理的相片，請勿公開報告及簽名連結。",
     "type": "object",
     "schemaVersion": 1,
     "properties": {
+        "privacyMode": {
+            "title": "Privacy mode / 私隱優先模式",
+            "type": "boolean",
+            "default": false,
+            "description": "Use numbered references and group aliases. Disables HTML, previews, EXIF output, GPS, portrait checks and reusable links. Forces checkpoint cleanup. Apify still stores INPUT, uploads and results. 隱藏來源和商品識別資料，停用預覽及拍攝資料輸出。平台仍會保留輸入及結果。"
+        },
+        "cleanupCheckpoints": {
+            "title": "Remove completed analysis checkpoints / 清理分析暫存",
+            "type": "boolean",
+            "default": true,
+            "description": "Remove this run’s ANALYSIS batches after delivery, including all-error results. Interrupted runs retain recovery data. Does not erase INPUT, uploads, Dataset, report, summaries or the billing progress marker. 只清理本次已交付的分析暫存，不會刪除原相、報告或結果。"
+        },
         "uploadedFiles": {
             "title": "Upload Photos or ZIP Archive",
             "type": "array",
@@ -23,7 +35,7 @@
         "imageUrls": {
             "title": "Image URLs (Optional / For API & Workflows)",
             "type": "array",
-            "description": "HTTP(S) image or ZIP URLs. The example runs only when no real sources are supplied and incurs no image events.",
+            "description": "Public HTTP(S) images or ZIPs on ports 80/443. Prefer HTTPS. Links with query strings or fragments are withheld from results. Never include passwords or API tokens.",
             "editor": "stringList",
             "prefill": [
                 "example"
@@ -144,13 +156,13 @@
         "generateReport": {
             "type": "boolean",
             "title": "Generate visual report",
-            "description": "Disable for JSON-only batch workflows. Reports include up to 1,000 compact previews.",
+            "description": "The HTML contains embedded previews for the whole batch, even when filtered. Anyone with the signed link can read it. Keep it private. Privacy mode disables this option.",
             "default": true
         },
         "includeGps": {
             "type": "boolean",
             "title": "Include GPS coordinates",
-            "description": "Opt in to extract precise location metadata in the dataset.",
+            "description": "Only enable with permission. Precise locations may appear in the Dataset and recovery records. Ignored in privacy mode.",
             "default": false
         },
         "minSharpness": {
