@@ -26,6 +26,8 @@ def limit_mib():
 
 def trim():
     gc.collect()
+    if os.name != 'posix':
+        return
     try:
         ctypes.CDLL(None).malloc_trim(0)
     except (AttributeError, OSError):

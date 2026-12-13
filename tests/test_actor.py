@@ -218,8 +218,10 @@ def test_all_failed_run_preserves_diagnostics(monkeypatch, execute):
     summary = actor.store['SUMMARY']
     assert (summary['analyzedCount'], summary['rejectedCount'], summary['errorCount']) == (0, 0, 1)
     assert not actor.events
-    assert 'data-filter="reject" style="--tone:var(--reject)" aria-pressed="false"><span data-i18n="filterReject"></span><b>0</b><small>N/A</small>' in actor.store['REPORT.html']
-    assert 'data-i18n="errorLabel"></span> <b>1</b>' in actor.store['REPORT.html']
+    report = actor.store['REPORT.html']
+    assert 'data-filter="reject"' in report
+    assert 'data-i18n="filterReject"></span><b>0</b><small>N/A</small>' in report
+    assert 'data-i18n="errorLabel"></span><b>1</b>' in report
 
 
 def test_mixed_errors_and_rejects(execute):
