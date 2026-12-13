@@ -83,7 +83,8 @@ def test_responsive_report(tmp_path):
       const frame = document.querySelector('iframe');
       const d = frame.contentDocument;
       const pick = s => d.querySelector(s);
-      const check = (v,msg) => {if (!v) throw Error(msg);};
+      const failures = new Set();
+      const check = (v,msg) => {if (!v) failures.add(msg);};
       try {
         const first = pick('.card');
         check(first.querySelector('.analysis').hidden, 'initial collapse');
@@ -98,8 +99,8 @@ def test_responsive_report(tmp_path):
             for (const size of ['small','medium','large']) {
               pick('button[data-size="'+size+'"]').click();
               const info = [w,h,lang,size].join('/');
-              check(d.documentElement.scrollWidth <= w + 1, 'document '+info);
-              check(pick('#cardGrid').offsetWidth > w*.88, 'wasted width '+info);
+              check(d.documentElement.scrollWidth <= d.documentElement.clientWidth + 1, 'document '+info);
+              check(pick('#cardGrid').offsetWidth > d.documentElement.clientWidth*.88, 'wasted width '+info);
               check(d.defaultView.getComputedStyle(pick('.preview-img')).objectFit === 'contain', 'fit '+info);
               for (const el of d.querySelectorAll('.card,.tools,.tuning,.pager,.filters,.analysis,.card-foot,.mast')) {
                 check(el.scrollWidth <= el.clientWidth+2, 'overflow '+info+' '+el.className+' '+el.scrollWidth+'/'+el.clientWidth);
@@ -116,7 +117,7 @@ def test_responsive_report(tmp_path):
         check(!pick('.analysis:not([hidden])'), 'collapse all');
         pick('[data-filter="error"]').click();
         check(!pick('#empty').hidden, 'zero matches');
-        document.body.textContent='layout-ok';
+        document.body.textContent=failures.size ? 'failed '+[...failures].slice(0,8).join('; ') : 'layout-ok';
       } catch(e) {document.body.textContent='failed '+e.message;}
     };
     </script>""", encoding='utf8')
@@ -124,7 +125,7 @@ def test_responsive_report(tmp_path):
                              f'--user-data-dir={tmp_path / "profile"}', page.as_uri()],
                             text=True, capture_output=True, timeout=90)
     assert result.returncode == 0, result.stderr[-300:]
-    assert 'layout-ok</body>' in result.stdout, result.stdout[-300:]
+    assert 'layout-ok</body>' in result.stdout, result.stdout[-700:]
 
 
 if __name__ == '__main__':

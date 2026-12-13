@@ -19,9 +19,15 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt pytest
-      - run: python -m pytest -q --tb=short
       - name: Generate offline preview with built-in examples
         run: PYTHONPATH=. python tests/test_report_browser.py
+      - name: Capture the synthetic gallery for visual review
+        run: |
+          google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1440,930 --force-device-scale-factor=0.75 --virtual-time-budget=1500 --screenshot=gallery.png "file://$PWD/photo-review-demo.html"
+          echo "::group::Desktop preview"
+          base64 -w 2048 gallery.png | sed 's/^/DEMO_PNG /'
+          echo "::endgroup::"
+      - run: python -m pytest -q --tb=short
       - uses: actions/upload-artifact@v4
         with:
           name: photo-review-demo
