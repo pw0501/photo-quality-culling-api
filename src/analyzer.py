@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from .memory import guard_decode
+from .photography import inspect_photo
 from PIL import ExifTags, Image, ImageDraw, ImageFilter, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 100_000_000  # Prevent decompression bombs (~100MP max)
@@ -38,6 +39,7 @@ class AuditConfig:
     require_white: bool = False
     require_resolution: bool = False
     preview_edge: int = 192
+    check_headroom: bool = True
 
     def __post_init__(self) -> None:
         for value in (self.sharpness_min, self.min_exposure_score, self.max_noise,
@@ -1140,6 +1142,8 @@ def _score_photo(image_bytes, url, config, include_thumbnail, width, height,
         recommendations.append('Check the exposure against the configured minimum.')
     result: dict[str, Any] = {
         **metrics,
+        **inspect_photo(analysis_rgb_arr, analysis_gray_arr, focus['subjectMask'], foreground,
+                        portraits=config.check_headroom),
         'sha256': hashlib.sha256(image_bytes).hexdigest(),
         'minWhiteBackgroundPct': config.min_white_pct,
         'url': url,

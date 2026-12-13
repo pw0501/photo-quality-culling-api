@@ -34,7 +34,16 @@
                     "sha256",
                     "complianceStatus",
                     "complianceIssues",
-                    "qualityIssues"
+                    "qualityIssues",
+                    "photographyWarnings",
+                    "frameHighlightPct",
+                    "frameShadowPct",
+                    "tiltDegrees",
+                    "rotationCorrectionDeg",
+                    "tiltConfidence",
+                    "perspectiveRisk",
+                    "headroomPct",
+                    "thirdsDistancePct"
                 ]
             },
             "display": {
@@ -147,6 +156,34 @@
                     "complianceStatus": {
                         "label": "Listing checks",
                         "format": "text"
+                    },
+                    "frameHighlightPct": {
+                        "label": "Highlights (%)",
+                        "format": "number"
+                    },
+                    "frameShadowPct": {
+                        "label": "Shadows (%)",
+                        "format": "number"
+                    },
+                    "tiltDegrees": {
+                        "label": "Tilt (°)",
+                        "format": "number"
+                    },
+                    "rotationCorrectionDeg": {
+                        "label": "Correction (°)",
+                        "format": "number"
+                    },
+                    "tiltConfidence": {
+                        "label": "Line agreement",
+                        "format": "number"
+                    },
+                    "headroomPct": {
+                        "label": "Headroom (%)",
+                        "format": "number"
+                    },
+                    "thirdsDistancePct": {
+                        "label": "Thirds distance (%)",
+                        "format": "number"
                     }
                 }
             }

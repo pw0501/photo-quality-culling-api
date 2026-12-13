@@ -290,3 +290,17 @@ body:has(.modal.open) {overflow:hidden}
 @media(hover:none){
  .foot-actions button,.tools button,.pager button,.view button {min-height:40px}
 }
+
+#warningFilter {margin-top:12px;max-width:100%;width:auto;min-height:36px}
+.photo-alert:not(:empty) {font-size:13px;line-height:1.55;color:#ffd18c;border-left:2px solid #dfa556;padding:3px 9px;margin:4px 0 10px;overflow-wrap:anywhere}
+.photo-details:not(:empty) {font:13px/1.75 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:pre-line;color:var(--ink);padding:12px;background:var(--surface2);border-radius:8px}
+.modal.open {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+.photo-stage {position:relative;min-width:0;flex:1;height:100%}
+.photo-stage img {display:block}
+#guides {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 1px 1px #0006)}
+.guide-box {min-width:0;text-align:center}
+#photoModes {display:flex;justify-content:safe center;gap:5px;overflow-x:auto}
+#photoModes button {flex:none;min-height:34px;padding:5px 10px}
+#photoModes button[aria-pressed=true] {color:#101314;background:#a4ead7}
+#guideNote {font-size:12px;line-height:1.6;min-height:1.6em;color:#e3e5ee}
+@media(max-height:460px){.modal.open {padding:4px;gap:3px}.lb-meta {display:none}}

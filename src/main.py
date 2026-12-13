@@ -274,7 +274,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
         raise ValueError('maxDownloadMiB must be between 1 and 2048')
     position = skipped = successes = 0
     remaining = MAX_IMAGES
-    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.4'}) as client:
+    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.5'}) as client:
         while position < len(sources) and remaining:
             allowance = remaining if budget is None else min(remaining, budget - successes)
             if allowance <= 0:
@@ -339,6 +339,7 @@ async def main() -> None:
             raise ValueError('Unknown audit mode.')
         config = AuditConfig(
             mode=mode,
+            check_headroom=data.get('checkHeadroom', True),
             min_width=int(data.get('minWidth', 0)),
             min_height=int(data.get('minHeight', 0)),
             extract_colors=data.get('extractColors', True),
@@ -401,7 +402,7 @@ async def main() -> None:
         partial = bool(skipped or pending)
         report = data.get('generateReport', True)
         summary = {
-            'releaseVersion': '1.4',
+            'releaseVersion': '1.5',
             'restoredCount': progress.reused,
             'mode': config.mode,
             'demo': demo,
@@ -419,6 +420,9 @@ async def main() -> None:
             'rejectedCount': sum(i['verdict'] == 'reject' for i in successful),
             'exactDuplicateCount': sum(row['isExactDuplicate'] for row in rows),
             'duplicateGroupsCount': duplicate_count,
+            'photographyReviewCount': sum(bool(i.get('photographyWarnings')) for i in successful),
+            'photographyWarningCounts': dict(Counter(flag for i in successful
+                                                      for flag in i.get('photographyWarnings', []))),
             'averageOverallScore': round(sum(i['overallScore'] for i in successful) / count, 1) if count else None,
             'keepUrls': urls('keep'),
             'reviewUrls': urls('review'),

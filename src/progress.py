@@ -19,7 +19,7 @@ class Progress:
         self.actor = actor
         identity = [data, [(s.url, s.sku, s.variant, s.upload) for s in sources]]
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-        self.state = dict(version='1.4', fingerprint=fingerprint, batches=0, saved=0,
+        self.state = dict(version='1.5', fingerprint=fingerprint, batches=0, saved=0,
                           published=0, charged=0, phase='analysis', pending=None)
         self.buffer = []
         self.saved = []
