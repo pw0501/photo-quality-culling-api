@@ -60,7 +60,7 @@ def _is_zip_payload(url: str, data: bytes) -> bool:
 MAX_ZIP_BYTES = 512 * 1024 * 1024
 MAX_ZIP_IMAGES = 500
 MAX_IMAGES = 1000
-MAX_PREVIEWS = 120
+MAX_PREVIEWS = MAX_IMAGES
 
 
 def _zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:

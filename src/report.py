@@ -436,6 +436,12 @@ def build_html_report(
             f'{item.get("lensModel") or ""} {" ".join(issues_list)} {verdict} {grade}'.lower()
         )
 
+        labels = []
+        if item.get('productFillPct') is not None:
+            labels.append(f"Span {item['productFillPct']}% · Area {item['subjectAreaPct']}% · Box {item['subjectBoxPct']}%")
+        if item.get('isExactDuplicate'):
+            labels.append('SHA-256 match')
+        details = f'<div class="tele-chip">{html.escape(" · ".join(labels))}</div>' if labels else ''
         cards_html.append(
             f"""
             <article class="card verdict-border-{html.escape(verdict)}" data-verdict="{html.escape(verdict)}" data-dup="{is_dup_card}" data-index="{idx}" data-score="{sort_score}" data-sharpness="{sort_sharp}" data-exposure="{sort_exp}" data-search="{search_blob}">
@@ -450,6 +456,7 @@ def build_html_report(
                     <button class="icon-btn copy-url" data-url="{safe_url}" title="Copy URL">⧉</button>
                   </div>
                 </div>
+                {details}
                 <div class="issues">{issues_html}</div>
                 <div class="subbars">{subbars_html}</div>
                 {hist_html}
@@ -468,7 +475,12 @@ def build_html_report(
                 'variantId': item.get('variantId'),
                 'url': url,
                 'shortName': url.rsplit('/', 1)[-1] if '/' in url else url,
-                'thumb': thumb_uri or '',
+                'productFillPct': item.get('productFillPct'),
+                'subjectAreaPct': item.get('subjectAreaPct'),
+                'subjectBoxPct': item.get('subjectBoxPct'),
+                'minWhiteBackgroundPct': item.get('minWhiteBackgroundPct', 85),
+                'isExactDuplicate': item.get('isExactDuplicate', False),
+                'sha256': item.get('sha256'),
                 'status': item.get('status'),
                 'verdict': verdict,
                 'overallScore': score,
@@ -913,9 +925,16 @@ def build_html_report(
       </div>
     </div>
 
-    <main class="grid" id="cardGrid">
-      {"".join(cards_html)}
-    </main>
+    <nav class="header-controls" aria-label="Pages" style="margin:1rem 0">
+      <button class="action-btn" id="prevPage" aria-label="Previous page">←</button>
+      <output id="pageStatus" aria-live="polite"></output>
+      <button class="action-btn" id="nextPage" aria-label="Next page">→</button>
+      <select id="pageSize" aria-label="Photos per page">
+        <option>12</option><option selected>24</option><option>48</option>
+      </select>
+    </nav>
+    <main class="grid" id="cardGrid"></main>
+    <template id="cardSource">{"".join(cards_html)}</template>
   </div>
 
   <div class="toast" id="toast">Copied!</div>
@@ -1009,8 +1028,9 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ Flat dynamic range (std ${{it.contrastStd}}). Add Contrast +22 and set true black/white anchors.`);
           if (it.issues.includes('high_noise')) tips.push(`✨ High luminance noise (${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}}). Apply AI Denoise ${{r.denoise || 35}}% and lower ISO.`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 Low resolution (${{it.width}}×${{it.height}} px). Re-export from full master or run 2× AI Super-Resolution.`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ Border is ${{it.whiteBackgroundPct}}% near white (target >= 85%). Mask subject onto #FFFFFF for marketplace QA.`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ Border is ${{it.whiteBackgroundPct}}% near white (target >= ${{it.minWhiteBackgroundPct}}%). Mask subject onto #FFFFFF for marketplace QA.`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ Burst duplicate in ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '% match)' : ''}} — compare with ★ Best Shot before removing.`);
+          if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
           if (!tips.length) tips.push(`✅ Studio Keeper (Grade ${{it.qualityGrade || 'A'}}) — tack-sharp detail, balanced histogram, clean noise floor & rich color harmony.`);
           return tips;
         }}
@@ -1087,8 +1107,9 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ 動態反差偏平（標準差 ${{it.contrastStd}}）。建議對比度 +22 並重新收緊黑場與白場。`);
           if (it.issues.includes('high_noise')) tips.push(`✨ 感光度噪點偏高（${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}}）。建議套用 AI 降噪約 ${{r.denoise || 35}}% 並降低拍攝 ISO。`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 解像度（${{it.width}}×${{it.height}} px）未達標準，建議由原檔重新匯出或使用 2× AI 超解像放大。`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框近白率僅 ${{it.whiteBackgroundPct}}%（電商要求 >= 85%），建議去背並填滿 #FFFFFF 純白底。`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框近白率僅 ${{it.whiteBackgroundPct}}%（電商要求 >= ${{it.minWhiteBackgroundPct}}%），建議去背並填滿 #FFFFFF 純白底。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連拍重複（組別 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——請與同組最佳相片比較後再決定。`);
+          if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
           if (!tips.length) tips.push(`✅ 專業級精選（評級 ${{it.qualityGrade || 'A'}}）——主體銳利、直方圖曝光均衡、純淨低噪且色彩層次立體。`);
           return tips;
         }}
@@ -1165,8 +1186,9 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ 动态反差偏平（标准差 ${{it.contrastStd}}）。建议对比度 +22 并收紧黑白场。`);
           if (it.issues.includes('high_noise')) tips.push(`✨ 噪点偏高（${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}}）。建议启用 AI 降噪约 ${{r.denoise || 35}}% 并降低 ISO。`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 分辨率（${{it.width}}×${{it.height}} px）低于标准，建议从原片重新导出或 2× 超分放大。`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 边缘近白率仅 ${{it.whiteBackgroundPct}}%（电商标准 >= 85%），建议抠图填充 #FFFFFF 纯白底。`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 边缘近白率仅 ${{it.whiteBackgroundPct}}%（电商标准 >= ${{it.minWhiteBackgroundPct}}%），建议抠图填充 #FFFFFF 纯白底。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 连拍重复（组别 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——请与同组最佳照片比较后再决定。`);
+          if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
           if (!tips.length) tips.push(`✅ 专业级精选（评级 ${{it.qualityGrade || 'A'}}）——主体锐利、直方图均衡、低噪纯净且色彩和谐。`);
           return tips;
         }}
@@ -1243,8 +1265,9 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ コントラストが平坦です（標準偏差 ${{it.contrastStd}}）。コントラスト +22 と白黒レベルを調整してください。`);
           if (it.issues.includes('high_noise')) tips.push(`✨ 高感度ノイズ (${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}})。AIノイズ除去 ${{r.denoise || 35}}% を推奨します。`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 解像度不足 (${{it.width}}×${{it.height}} px)。元データから再出力するか2×超解像を適用してください。`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外周の白背景率 ${{it.whiteBackgroundPct}}% (EC基準 >= 85%)。背景切り抜きで #FFFFFF に統一してください。`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外周の白背景率 ${{it.whiteBackgroundPct}}% (EC基準 >= ${{it.minWhiteBackgroundPct}}%)。背景切り抜きで #FFFFFF に統一してください。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連写グループ ${{it.duplicateGroupId}} の重複カット${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '%一致)' : ''}}——削除前にベストショットと比較してください。`);
+          if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
           if (!tips.length) tips.push(`✅ スタジオ採用品質 (評価 ${{it.qualityGrade || 'A'}})——ピント・ヒストグラム・低ノイズ・色彩調和すべて優秀です。`);
           return tips;
         }}
@@ -1341,17 +1364,40 @@ def build_html_report(
     }}
 
     const grid = document.getElementById('cardGrid');
-    const cards = Array.from(grid.querySelectorAll('.card'));
+    const source = document.getElementById('cardSource').content;
+    const cards = Array.from(source.querySelectorAll('.card'));
+    const photo = i => cardsByIndex[i].querySelector('.preview-img')?.getAttribute('src');
+    const cardsByIndex = cards.slice();
+    const perPage = document.getElementById('pageSize');
+    const prev = document.getElementById('prevPage');
+    const next = document.getElementById('nextPage');
+    let page = 0;
+    let matches = [];
+    function renderPage() {{
+      const size = Number(perPage.value);
+      const pages = Math.ceil(matches.length / size);
+      page = Math.max(0, Math.min(page, pages - 1));
+      grid.replaceChildren(...matches.slice(page * size, (page + 1) * size));
+      prev.disabled = page === 0;
+      next.disabled = page + 1 >= pages;
+      document.getElementById('pageStatus').textContent = (pages ? page + 1 : 0) + ' / ' + pages + ' · ' + matches.length;
+      applyLang(currentLang);
+    }}
+    prev.onclick = () => {{ page--; renderPage(); }};
+    next.onclick = () => {{ page++; renderPage(); }};
+    perPage.onchange = () => {{ page = 0; renderPage(); }};
 
     function refreshVisibility() {{
       const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
-      cards.forEach(c => {{
+      page = 0;
+      matches = cards.filter(c => {{
         const matchFilter =
           activeFilter === 'all' ||
           (activeFilter === 'dup' ? c.dataset.dup === '1' : c.dataset.verdict === activeFilter);
         const matchQuery = !q || (c.dataset.search || '').includes(q);
-        c.classList.toggle('hidden', !(matchFilter && matchQuery));
+        return matchFilter && matchQuery;
       }});
+      renderPage();
     }}
 
     document.querySelectorAll('#langBar button').forEach(btn => {{
@@ -1371,17 +1417,17 @@ def build_html_report(
 
     document.getElementById('sortSelect').addEventListener('change', (e) => {{
       const mode = e.target.value;
-      const sorted = [...cards].sort((a, b) => {{
+      cards.sort((a, b) => {{
         if (mode === 'score-desc') return parseFloat(b.dataset.score) - parseFloat(a.dataset.score);
         if (mode === 'score-asc') return parseFloat(a.dataset.score) - parseFloat(b.dataset.score);
         if (mode === 'sharp-desc') return parseFloat(b.dataset.sharpness) - parseFloat(a.dataset.sharpness);
         if (mode === 'exp-desc') return parseFloat(b.dataset.exposure) - parseFloat(a.dataset.exposure);
         return parseInt(a.dataset.index, 10) - parseInt(b.dataset.index, 10);
       }});
-      sorted.forEach(c => grid.appendChild(c));
+      refreshVisibility();
     }});
 
-    document.querySelectorAll('.copy-hex').forEach(el => {{
+    source.querySelectorAll('.copy-hex').forEach(el => {{
       el.addEventListener('click', (e) => {{
         e.stopPropagation();
         navigator.clipboard?.writeText(el.dataset.hex || '');
@@ -1389,7 +1435,7 @@ def build_html_report(
       }});
     }});
 
-    document.querySelectorAll('.copy-url').forEach(el => {{
+    source.querySelectorAll('.copy-url').forEach(el => {{
       el.addEventListener('click', (e) => {{
         e.stopPropagation();
         navigator.clipboard?.writeText(el.dataset.url || '');
@@ -1404,7 +1450,7 @@ def build_html_report(
     }});
 
     document.getElementById('exportCsvBtn').addEventListener('click', () => {{
-      const cols = ['sku','variantId','productRank','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup'];
+      const cols = ['sku','variantId','productRank','productFillPct','subjectAreaPct','subjectBoxPct','isExactDuplicate','sha256','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup'];
       const rows = [cols.join(',')];
       REPORT_DATA.items.forEach(it => {{
         rows.push(cols.map(k => JSON.stringify(it[k] ?? '')).join(','));
@@ -1423,27 +1469,25 @@ def build_html_report(
     const modalMeta = document.getElementById('lightboxMeta');
 
     function openLightbox(i) {{
-      const itemsWithThumb = REPORT_DATA.items.map((it, idx) => ({{ ...it, idx }})).filter(it => it.thumb);
-      if (!itemsWithThumb.length) return;
-      const pos = itemsWithThumb.findIndex(it => it.idx === i);
-      const cur = itemsWithThumb[pos >= 0 ? pos : 0];
-      lbIndex = cur.idx;
-      modalImg.src = cur.thumb;
-      modalCap.textContent = `#${{cur.idx + 1}} ${{cur.shortName}} — ${{cur.overallScore ?? '—'}}/100 (${{cur.qualityGrade || '—'}})`;
+      const cur = REPORT_DATA.items[i];
+      if (!cur || !photo(i)) return;
+      lbIndex = i;
+      modalImg.src = photo(i);
+      modalCap.textContent = `#${{i + 1}} ${{cur.shortName}} — ${{cur.overallScore ?? '—'}}/100 (${{cur.qualityGrade || '—'}})`;
       const exifParts = [cur.cameraModel, cur.lensModel, cur.focalLengthMm ? cur.focalLengthMm + 'mm' : null, cur.fNumber ? 'f/' + cur.fNumber : null, cur.shutterSpeed, cur.iso ? 'ISO ' + cur.iso : null].filter(Boolean);
       modalMeta.textContent = exifParts.join(' · ') || cur.url;
       modal.classList.add('open');
     }}
 
     function stepLightbox(dir) {{
-      const valid = REPORT_DATA.items.map((it, idx) => idx).filter(idx => REPORT_DATA.items[idx].thumb);
+      const valid = matches.map(c => Number(c.dataset.index) - 1).filter(i => photo(i));
       if (!valid.length) return;
       const p = valid.indexOf(lbIndex);
       const nextIdx = valid[(p + dir + valid.length) % valid.length];
       openLightbox(nextIdx);
     }}
 
-    document.querySelectorAll('.preview-wrap[data-lb-idx]').forEach(el => {{
+    source.querySelectorAll('.preview-wrap[data-lb-idx]').forEach(el => {{
       el.addEventListener('click', () => openLightbox(parseInt(el.dataset.lbIdx, 10)));
     }});
     document.getElementById('lbPrev').addEventListener('click', (e) => {{ e.stopPropagation(); stepLightbox(-1); }});
@@ -1462,7 +1506,8 @@ def build_html_report(
       const saved = localStorage.getItem('pq_report_lang');
       if (saved && I18N[saved]) initialLang = saved;
     }} catch (_) {{}}
-    applyLang(initialLang);
+    currentLang = initialLang;
+    refreshVisibility();
   </script>
 </body>
 </html>

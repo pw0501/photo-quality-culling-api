@@ -1191,7 +1191,7 @@ def analyze_image_bytes(
     }
 
     if include_thumbnail:
-        return result, _make_thumbnail_data_uri(analysis_rgb)
+        return result, _make_thumbnail_data_uri(analysis_rgb, max_side=256, quality=72)
     return result
 
 

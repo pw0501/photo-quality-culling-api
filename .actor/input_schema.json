@@ -130,7 +130,7 @@
         "generateReport": {
             "type": "boolean",
             "title": "Generate visual report",
-            "description": "Disable for JSON-only batch workflows. Reports include up to 120 previews.",
+            "description": "Disable for JSON-only batch workflows. Reports include up to 1,000 compact previews.",
             "default": true
         },
         "includeGps": {
