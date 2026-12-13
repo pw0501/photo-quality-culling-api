@@ -22,7 +22,7 @@
         "mode": {
             "title": "Audit Preset Mode",
             "type": "string",
-            "description": "General photography, e-commerce near-white border precheck, or strict editorial review.",
+            "description": "Select a photography, product or editorial preset. Listing checks are optional.",
             "enum": [
                 "general",
                 "ecommerce",
@@ -30,7 +30,7 @@
             ],
             "enumTitles": [
                 "General Photography Culling",
-                "E-Commerce Product QA (White BG + High Res)",
+                "E-Commerce Product QA (optional listing checks)",
                 "Strict Editorial / Print Quality"
             ],
             "default": "general"
@@ -56,14 +56,14 @@
         "minWidth": {
             "title": "Minimum Width (px)",
             "type": "integer",
-            "description": "Minimum acceptable image width in pixels. Set to 0 to use preset default (0 for general, 1000 for ecommerce, 1920 for strict).",
+            "description": "When minimum dimensions are required, zero uses the preset (1000 × 1000 or 1920 × 1080 in strict mode).",
             "minimum": 0,
             "default": 0
         },
         "minHeight": {
             "title": "Minimum Height (px)",
             "type": "integer",
-            "description": "Minimum acceptable image height in pixels. Set to 0 to use preset default.",
+            "description": "When minimum dimensions are required, zero uses the preset (1000 × 1000 or 1920 × 1080 in strict mode).",
             "minimum": 0,
             "default": 0
         },
@@ -191,7 +191,33 @@
             "default": 0,
             "minimum": 0,
             "maximum": 100,
-            "description": "Require the longer normalized bounding box span. Zero disables the requirement."
+            "description": "Minimum span when required. Zero selects 75% when enabled."
+        },
+        "requireWhiteBackground": {
+            "title": "Require a near-white border",
+            "type": "boolean",
+            "default": false,
+            "description": "Flag photos below the chosen border target for review. Off by default."
+        },
+        "requireMinimumResolution": {
+            "title": "Require minimum dimensions",
+            "type": "boolean",
+            "default": false,
+            "description": "Enforce width and height as listing requirements. Defaults to 1000 × 1000 or 1920 × 1080 in strict mode."
+        },
+        "requireProductFill": {
+            "title": "Require product span",
+            "type": "boolean",
+            "default": false,
+            "description": "Flag small or uncertain product estimates. A zero threshold uses 75% when enabled."
+        },
+        "maxDownloadMiB": {
+            "title": "Maximum download per source (MiB)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048,
+            "default": 2048,
+            "description": "ZIP download ceiling. Temporary disk space and run time may limit large batches. Individual photos are limited to 50 MiB."
         }
     }
 }

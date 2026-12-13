@@ -92,7 +92,7 @@ def test_ecommerce_white_background_and_resolution() -> None:
         draw.rectangle([step, 300, step + 25, 900], fill=(40, 80, 140), outline=(10, 20, 40), width=2)
     raw = _to_jpeg_bytes(img)
 
-    ecom_cfg = AuditConfig(mode='ecommerce')
+    ecom_cfg = AuditConfig(mode='ecommerce', require_white=True, require_resolution=True)
     res = analyze_image_bytes(raw, 'test://product-white-bg.jpg', ecom_cfg)
     assert isinstance(res, dict)
 
@@ -168,7 +168,7 @@ def test_thresholds():
     raw = generate_example_images()[3][1]
     item = analyze_image_bytes(raw, 'thresholds', AuditConfig(
         min_exposure_score=99, max_noise=0, sharpness_min=99,
-        min_white_pct=100, white_rgb=255, mode='ecommerce'))
+        min_white_pct=100, white_rgb=255, require_white=True, mode='ecommerce'))
     assert {'low_exposure_score', 'high_noise', 'blurry', 'non_white_background'} <= set(item['issues'])
     permissive = analyze_image_bytes(raw, 'relaxed', AuditConfig(
         min_exposure_score=0, max_noise=100, sharpness_min=1, min_white_pct=0, mode='ecommerce'))

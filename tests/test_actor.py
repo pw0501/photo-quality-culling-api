@@ -62,7 +62,7 @@ class Run:
 
 @pytest.fixture
 def execute(monkeypatch, photos):
-    async def download(client, url):
+    async def download(client, url, **kwargs):
         index = url.split('/')[-1]
         if index == 'bad':
             return b'unreadable'
@@ -206,3 +206,56 @@ def test_excel_upload(monkeypatch, execute, photos):
 def test_excel_formula_refused():
     with pytest.raises(ValueError, match='plain values'):
         catalog.excel_products(workbook_bytes('=1+2'))
+
+def test_all_failed_run_preserves_diagnostics(monkeypatch, execute):
+    actor = Run({'imageUrls': ['https://test/bad']})
+    monkeypatch.setattr(main, 'Actor', actor)
+    with pytest.raises(RuntimeError, match='No images analyzed'):
+        asyncio.run(main.main())
+    summary = actor.store['SUMMARY']
+    assert (summary['analyzedCount'], summary['rejectedCount'], summary['errorCount']) == (0, 0, 1)
+    assert not actor.events
+    assert 'N/A</b> Reject' in actor.store['REPORT.html']
+    assert '讀取失敗 1' in actor.store['REPORT.html']
+
+
+def test_mixed_errors_and_rejects(execute):
+    actor = execute({'imageUrls': ['https://test/0', 'https://test/2', 'https://test/bad']})
+    assert actor.store['SUMMARY']['rejectedCount'] == 1
+    assert '50.0%</b> Reject' in actor.store['REPORT.html']
+
+
+def test_independent_rules(execute):
+    config = {'imageUrls': ['https://test/0'], 'mode': 'ecommerce'}
+    item = execute(config).rows[0]
+    assert item['complianceStatus'] == 'not_checked'
+    assert item['verdict'] == 'keep' and item['backgroundInfo']
+    for key, issue in [('requireWhiteBackground', 'non_white_background'),
+                       ('requireMinimumResolution', 'low_resolution'),
+                       ('requireProductFill', 'insufficient_product_fill')]:
+        checked = execute({**config, key: True}).rows[0]
+        assert checked['overallScore'] == item['overallScore']
+        assert checked['complianceIssues'] == [issue]
+        assert checked['verdict'] == 'review'
+
+def test_upload_access_denied_is_redacted(monkeypatch):
+    import httpx
+    url = 'https://api.apify.com/v2/key-value-stores/Example123/records/test.zip'
+    actor = Run({'uploadedFiles': [url]})
+    monkeypatch.setattr(main, 'Actor', actor)
+    monkeypatch.setenv('APIFY_TOKEN', 'test-only-secret')
+    original = httpx.AsyncClient
+    seen = []
+
+    def deny(request):
+        seen.append(request.headers.get('authorization'))
+        return httpx.Response(403)
+
+    monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: original(
+        **kwargs, transport=httpx.MockTransport(deny)))
+    with pytest.raises(RuntimeError, match='HTTP 403'):
+        asyncio.run(main.main())
+    assert seen == ['Bearer test-only-secret']
+    assert actor.rows[0]['url'] == 'test.zip'
+    assert 'test-only-secret' not in str(actor.store) and url not in str(actor.store)
+    assert not actor.events

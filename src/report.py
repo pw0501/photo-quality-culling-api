@@ -284,7 +284,9 @@ def build_html_report(
         default_lang = 'en'
 
     mode = html.escape(str(summary.get('mode', 'general')).upper())
-    total = len(items)
+    total = summary.get('analyzedCount', sum(i.get('verdict') in ('keep', 'review', 'reject') for i in items))
+    errors = summary.get('errorCount', sum(i.get('verdict') == 'error' for i in items))
+    sources = summary.get('inputSourceCount', len(items))
     partial_notice = ''
     if summary.get('partial'):
         partial_notice = '<p role="alert" style="color:#fbbf24">Partial run · 部分結果 · 部分结果 · 一部の結果 — see SUMMARY</p>'
@@ -303,7 +305,9 @@ def build_html_report(
     denom = max(1, total)
     keep_pct = round(kept / denom * 100.0, 1)
     rev_pct = round(review / denom * 100.0, 1)
-    rej_pct = round(max(0.0, 100.0 - keep_pct - rev_pct), 1) if total > 0 else 0.0
+    rej_pct = round(rejected / denom * 100.0, 1)
+    def percent(value):
+        return f'{value}%' if total else 'N/A'
 
     cards_html: list[str] = []
     client_items: list[dict[str, Any]] = []
@@ -392,10 +396,14 @@ def build_html_report(
             )
 
         issues_list = [str(iss) for iss in (item.get('issues') or [])]
+        critical = {'download_or_decode_error', 'blurry', 'overexposed', 'underexposed'}
         issues_html = ''.join(
-            f'<span class="issue-tag" data-issue="{html.escape(iss)}">{html.escape(iss.replace("_", " "))}</span>'
+            f'<span class="issue-tag {"critical" if iss in critical else "advisory"}" data-issue="{html.escape(iss)}">{html.escape(iss.replace("_", " "))}</span>'
             for iss in issues_list
         ) or '<span class="ok-tag" data-i18n="passedAll">✓ Passed all checks</span>'
+
+        if item.get('backgroundInfo'):
+            issues_html += '<span class="issue-tag info" data-issue="background_info">Background info</span>'
 
         subbars_html = (
             _score_bar('scoreSharpness', 'Sharpness', sharpness)
@@ -719,6 +727,8 @@ def build_html_report(
     .icon-btn:hover {{ color: #fff; border-color: var(--cyan); }}
 
     .issues {{ display: flex; gap: 6px; flex-wrap: wrap; }}
+    .issue-tag.advisory {{ color:#fcd34d; background:#422c11; border-color:#92400e; }}
+    .issue-tag.info {{ color:#93c5fd; background:#172d50; border-color:#285493; }}
     .issue-tag {{ background: rgba(159, 18, 57, 0.28); border: 1px solid rgba(251, 113, 133, 0.32); color: #fda4af; font-size: 11px; font-weight: 700; padding: 2.5px 9px; border-radius: 999px; }}
     .ok-tag {{ background: rgba(6, 78, 59, 0.38); border: 1px solid rgba(52, 211, 153, 0.32); color: #6ee7b7; font-size: 11px; font-weight: 700; padding: 2.5px 9px; border-radius: 999px; }}
 
@@ -869,7 +879,7 @@ def build_html_report(
     <div class="dist-wrap">
       <div class="dist-head">
         <span data-i18n="distTitle">Batch Quality Distribution</span>
-        <span><b style="color:#34d399">{keep_pct}%</b> Keep · <b style="color:#fbbf24">{rev_pct}%</b> Review · <b style="color:#f87171">{rej_pct}%</b> Reject</span>
+        <span><b style="color:#34d399">{percent(keep_pct)}</b> Keep · <b style="color:#fbbf24">{percent(rev_pct)}</b> Review · <b style="color:#f87171">{percent(rej_pct)}</b> Reject</span>
       </div>
       <div class="dist-bar">
         <div class="dist-keep" style="width:{keep_pct}%"></div>
@@ -878,6 +888,7 @@ def build_html_report(
       </div>
     </div>
 
+    <p style="color:#cbd5e1" id="processingCounts">Inputs / 輸入 {sources} · Analyzed / 已分析 {total} · Errors / 讀取失敗 {errors}</p>
     <section class="kpis">
       <div class="kpi" style="--kpi-color:#38bdf8">
         <label data-i18n="kpiTotal">Total Audited</label>
@@ -885,15 +896,15 @@ def build_html_report(
       </div>
       <div class="kpi" style="--kpi-color:#10b981">
         <label data-i18n="kpiKeep">Keep (Publish)</label>
-        <div class="kpi-row"><strong style="color:#10b981">{kept}</strong><small>{keep_pct}%</small></div>
+        <div class="kpi-row"><strong style="color:#10b981">{kept}</strong><small>{percent(keep_pct)}</small></div>
       </div>
       <div class="kpi" style="--kpi-color:#f59e0b">
         <label data-i18n="kpiReview">Review</label>
-        <div class="kpi-row"><strong style="color:#f59e0b">{review}</strong><small>{rev_pct}%</small></div>
+        <div class="kpi-row"><strong style="color:#f59e0b">{review}</strong><small>{percent(rev_pct)}</small></div>
       </div>
       <div class="kpi" style="--kpi-color:#ef4444">
         <label data-i18n="kpiReject">Reject (Cull)</label>
-        <div class="kpi-row"><strong style="color:#ef4444">{rejected}</strong><small>{rej_pct}%</small></div>
+        <div class="kpi-row"><strong style="color:#ef4444">{rejected}</strong><small>{percent(rej_pct)}</small></div>
       </div>
       <div class="kpi" style="--kpi-color:#818cf8">
         <label data-i18n="kpiDup">Burst Clusters</label>
@@ -911,6 +922,7 @@ def build_html_report(
         <button data-filter="keep">Keep ({kept})</button>
         <button data-filter="review">Review ({review})</button>
         <button data-filter="reject">Reject ({rejected})</button>
+        <button data-filter="error">Errors / 錯誤 ({sum(i.get("verdict") == "error" for i in items)})</button>
         <button data-filter="dup">★ Bursts</button>
       </nav>
       <div class="right-tools">
@@ -992,7 +1004,7 @@ def build_html_report(
         issues: {{
           blurry: 'blurry / soft focus', overexposed: 'blown highlights', underexposed: 'crushed shadows',
           low_contrast: 'flat contrast', high_noise: 'high ISO noise', low_resolution: 'low resolution',
-          non_white_background: 'non-white BG', near_duplicate: 'burst duplicate', download_or_decode_error: 'load error'
+          background_info: 'Colored or mixed border', insufficient_product_fill: 'Check product size', non_white_background: 'White border target missed', near_duplicate: 'burst duplicate', download_or_decode_error: 'load error'
         }},
         dupBest: (g) => `★ Best · ${{g}}`,
         dupCopy: (g, s) => `Dup · ${{g}}${{s}}`,
@@ -1008,7 +1020,7 @@ def build_html_report(
           return `Grading: Split-tone shadows/accents toward complementary ${{tgt}} (${{deg}}°) for 3D color separation.`;
         }},
         advice: (it) => {{
-          if (it.status !== 'ok') return ['Verify that the image URL or archive is valid and publicly readable.'];
+          if (it.status !== 'ok') return ['Check the error details, file size and access permissions.'];
           const tips = [];
           const r = it.lightroomRecipe || {{}};
           if (it.issues.includes('blurry')) {{
@@ -1071,7 +1083,7 @@ def build_html_report(
         issues: {{
           blurry: '失焦或手震模糊', overexposed: '高光死白過曝', underexposed: '暗部欠曝死黑',
           low_contrast: '畫面灰平低反差', high_noise: '高感光度噪點', low_resolution: '解像度不足',
-          non_white_background: '非純白背景', near_duplicate: '連拍重複相片', download_or_decode_error: '讀取失敗'
+          background_info: '外框有色彩（資訊）', insufficient_product_fill: '請檢查商品佔比', non_white_background: '未達所選白底要求', near_duplicate: '連拍重複相片', download_or_decode_error: '讀取失敗'
         }},
         dupBest: (g) => `★ 同組最佳 · ${{g}}`,
         dupCopy: (g, s) => `重複 · ${{g}}${{s}}`,
@@ -1087,7 +1099,7 @@ def build_html_report(
           return `調色方向：於陰影/背景微調加入互補色「${{tgt}} (${{deg}}°)」，強化主體與背景立體分離度。`;
         }},
         advice: (it) => {{
-          if (it.status !== 'ok') return ['請確認圖片或 ZIP 檔案格式正確（JPEG/PNG/WebP/TIFF）且連結可公開存取。'];
+          if (it.status !== 'ok') return ['請查看錯誤詳情、檔案大小及讀取權限。'];
           const tips = [];
           const r = it.lightroomRecipe || {{}};
           if (it.issues.includes('blurry')) {{
@@ -1107,7 +1119,7 @@ def build_html_report(
           else if (it.exposureStatus === 'low_contrast') tips.push(`☀️ 動態反差偏平（標準差 ${{it.contrastStd}}）。建議對比度 +22 並重新收緊黑場與白場。`);
           if (it.issues.includes('high_noise')) tips.push(`✨ 感光度噪點偏高（${{it.noiseLevel}}/100${{it.iso ? ' @ ISO ' + it.iso : ''}}）。建議套用 AI 降噪約 ${{r.denoise || 35}}% 並降低拍攝 ISO。`);
           if (it.issues.includes('low_resolution')) tips.push(`📐 解像度（${{it.width}}×${{it.height}} px）未達標準，建議由原檔重新匯出或使用 2× AI 超解像放大。`);
-          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框近白率僅 ${{it.whiteBackgroundPct}}%（電商要求 >= ${{it.minWhiteBackgroundPct}}%），建議去背並填滿 #FFFFFF 純白底。`);
+          if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框近白率僅 ${{it.whiteBackgroundPct}}%（所選要求 >= ${{it.minWhiteBackgroundPct}}%），建議去背並填滿 #FFFFFF 純白底。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連拍重複（組別 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——請與同組最佳相片比較後再決定。`);
           if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
           if (!tips.length) tips.push(`✅ 專業級精選（評級 ${{it.qualityGrade || 'A'}}）——主體銳利、直方圖曝光均衡、純淨低噪且色彩層次立體。`);
@@ -1150,7 +1162,7 @@ def build_html_report(
         issues: {{
           blurry: '失焦或手抖模糊', overexposed: '高光死白过曝', underexposed: '暗部欠曝死黑',
           low_contrast: '画面灰平低反差', high_noise: '高感光度噪点', low_resolution: '分辨率不足',
-          non_white_background: '非纯白背景', near_duplicate: '连拍重复照片', download_or_decode_error: '读取失败'
+          background_info: '外框有色彩（信息）', insufficient_product_fill: '请检查商品占比', non_white_background: '未达所选白底要求', near_duplicate: '连拍重复照片', download_or_decode_error: '读取失败'
         }},
         dupBest: (g) => `★ 同组最佳 · ${{g}}`,
         dupCopy: (g, s) => `重复 · ${{g}}${{s}}`,
@@ -1166,7 +1178,7 @@ def build_html_report(
           return `调色方向：在阴影/背景微调加入互补色「${{tgt}} (${{deg}}°)」，强化主体立体分离度。`;
         }},
         advice: (it) => {{
-          if (it.status !== 'ok') return ['请确认图片或 ZIP 文件格式正确（JPEG/PNG/WebP/TIFF）且链接可公开访问。'];
+          if (it.status !== 'ok') return ['请查看错误详情、文件大小及读取权限。'];
           const tips = [];
           const r = it.lightroomRecipe || {{}};
           if (it.issues.includes('blurry')) {{
@@ -1229,7 +1241,7 @@ def build_html_report(
         issues: {{
           blurry: 'ピンボケ・ブレ', overexposed: '白飛び過多', underexposed: '黒潰れ・露出不足',
           low_contrast: 'コントラスト不足', high_noise: '高ISOノイズ', low_resolution: '解像度不足',
-          non_white_background: '非白背景', near_duplicate: '連写重複', download_or_decode_error: '読込エラー'
+          background_info: '外枠に色あり（参考）', insufficient_product_fill: '商品サイズを確認', non_white_background: '白背景の指定条件未達', near_duplicate: '連写重複', download_or_decode_error: '読込エラー'
         }},
         dupBest: (g) => `★ ベスト · ${{g}}`,
         dupCopy: (g, s) => `重複 · ${{g}}${{s}}`,
@@ -1245,7 +1257,7 @@ def build_html_report(
           return `調色提案：シャドウ/アクセントを補色「${{tgt}} (${{deg}}°)」へ寄せると被写体が立体的に際立ちます。`;
         }},
         advice: (it) => {{
-          if (it.status !== 'ok') return ['画像URLまたはZIP書庫が有効で公開アクセス可能か確認してください。'];
+          if (it.status !== 'ok') return ['エラー詳細、サイズ、アクセス権限を確認してください。'];
           const tips = [];
           const r = it.lightroomRecipe || {{}};
           if (it.issues.includes('blurry')) {{

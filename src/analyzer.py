@@ -33,6 +33,8 @@ class AuditConfig:
     min_white_pct: float = 85
     white_rgb: int = 240
     min_fill_pct: float = 0
+    require_white: bool = False
+    require_resolution: bool = False
 
     def __post_init__(self) -> None:
         for value in (self.sharpness_min, self.min_exposure_score, self.max_noise,
@@ -741,10 +743,6 @@ def _compute_resolution_score(width: int, height: int, config: AuditConfig) -> f
     mp = (width * height) / 1_000_000.0
     target_mp = 2.0 if config.mode == 'strict' else (1.0 if config.mode == 'ecommerce' else 0.9)
     base = min(100.0, (math.log1p(mp * 4.0) / math.log1p(target_mp * 6.0)) * 100.0)
-    min_w = config.effective_min_width
-    min_h = config.effective_min_height
-    if (min_w > 0 and width < min_w) or (min_h > 0 and height < min_h):
-        base = min(base, 42.0)
     return round(max(10.0, min(100.0, base)), 1)
 
 
@@ -944,7 +942,7 @@ def _build_recommendations(
 
     if 'low_resolution' in issues:
         tips.append(
-            f'Dimensions ({width}×{height} px) fall below {config.effective_min_width}×{config.effective_min_height} px requirement. '
+            f'Dimensions ({width}×{height} px) fall below {config.effective_min_width or 1000}×{config.effective_min_height or 1000} px requirement. '
             'Export from full-res master or apply 2x super-resolution upscaling.'
         )
 
@@ -1011,7 +1009,8 @@ def analyze_image_bytes(
     metrics = {'subjectAreaPct': None, 'subjectBoxPct': None, 'productFillPct': None}
     if config.mode == 'ecommerce' or config.min_fill_pct:
         foreground, metrics = _measure_product(analysis_rgb_arr)
-        if metrics['productFillPct'] is None and not is_white_bg:
+        # Compliance thresholds should not change exposure or photographic scores.
+        if config.mode != 'ecommerce' or (metrics['productFillPct'] is None and foreground.mean() > 0.97):
             foreground = None
     exposure = _compute_exposure_and_histogram(
         analysis_rgb_arr, analysis_gray_arr, foreground=foreground,
@@ -1038,18 +1037,19 @@ def analyze_image_bytes(
 
     if exposure['exposureScore'] < config.min_exposure_score:
         issues.append('low_exposure_score')
-    if config.min_fill_pct and (metrics['productFillPct'] or 0) < config.min_fill_pct:
-        issues.append('insufficient_product_fill')
     if noise_level > config.max_noise:
         issues.append('high_noise')
 
-    min_w = config.effective_min_width
-    min_h = config.effective_min_height
-    if (min_w > 0 and width < min_w) or (min_h > 0 and height < min_h):
-        issues.append('low_resolution')
-
-    if config.mode == 'ecommerce' and not is_white_bg:
-        issues.append('non_white_background')
+    # Listing requirements affect eligibility independently of the photographic score.
+    compliance = []
+    if config.require_resolution:
+        if width < (config.effective_min_width or 1000) or height < (config.effective_min_height or 1000):
+            compliance.append('low_resolution')
+    if config.require_white and not is_white_bg:
+        compliance.append('non_white_background')
+    if config.min_fill_pct and (metrics['productFillPct'] or 0) < config.min_fill_pct:
+        compliance.append('insufficient_product_fill')
+    issues.extend(compliance)
 
     # Bottleneck-calibrated Overall Score:
     # Linear weighted base multiplied by critical focus/exposure bottleneck damping so unusable
@@ -1076,16 +1076,10 @@ def analyze_image_bytes(
         bottleneck *= 0.8
 
     overall_score = base_score * bottleneck
-    if 'low_resolution' in issues:
-        overall_score -= 12.0
-    if 'non_white_background' in issues:
-        overall_score -= 12.0
     overall_score = round(max(5.0, min(100.0, overall_score)), 1)
     quality_grade = _score_to_grade(overall_score)
 
     hard_reject_issues = {'blurry', 'overexposed', 'underexposed'}
-    if config.mode == 'ecommerce':
-        hard_reject_issues.add('low_resolution')
 
     if exposure['exposureScope'] == 'uncertain':
         issues.append('uncertain_foreground')
@@ -1139,6 +1133,11 @@ def analyze_image_bytes(
         'overallScore': overall_score,
         'qualityGrade': quality_grade,
         'issues': issues,
+        'complianceIssues': compliance,
+        'complianceStatus': ('review' if compliance else 'pass' if
+                             config.require_white or config.require_resolution or config.min_fill_pct else 'not_checked'),
+        'qualityIssues': [issue for issue in issues if issue not in compliance],
+        'backgroundInfo': (not config.require_white and not is_white_bg and config.mode == 'ecommerce'),
         'recommendations': recommendations,
         'lightroomRecipe': recipe,
         'width': width,
