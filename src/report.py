@@ -525,76 +525,90 @@ def build_html_report(
 <body>
   <div class="wrap" data-size="wide">
     <header>
-      <div class="brand">
-        <svg aria-hidden="true" class="brand-mark" viewBox="0 0 40 40" stroke="currentColor" fill="none" stroke-width="1.8"><circle cx="20" cy="20" r="18"/><path transform="rotate(0 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(60 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(120 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(180 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(240 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(300 20 20)" d="M2 20 L16 13.07 L24 13.07" /></svg>
-        <div><strong>PHOTO QA</strong><h1 data-i18n="title"></h1></div>
-      </div>
-      <section class="mast">
-        <div class="byline" id="processingCounts">
-          <span class="mode">{mode}</span>
-          <span><span data-i18n="inputLabel"></span> <b>{sources}</b></span>
-          <span><span data-i18n="doneLabel"></span> <b>{total}</b></span>
-          <span><span data-i18n="errorLabel"></span> <b>{errors}</b></span>
+      <div class="album">
+        <div class="prints" aria-hidden="true"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM4 15l5-5 6 6m-2-2 3-3 4 4M15 8h.1"/></svg></div>
+        <div class="mast">
+          <h1 data-i18n="title"></h1>
+          <details id="batch">
+            <summary><span class="camera"></span><span data-i18n="kpiAvg"></span> <b>{avg_score_txt}</b><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <div class="sheet" id="processingCounts">
+              <div><span data-i18n="modeLabel"></span><b>{mode}</b></div>
+              <div><span data-i18n="inputLabel"></span><b>{sources}</b></div>
+              <div><span data-i18n="doneLabel"></span><b>{total}</b></div>
+              <div><span data-i18n="errorLabel"></span><b>{errors}</b></div>
+              <div><span data-i18n="kpiAvg"></span><b>{avg_score_txt} · {batch_grade}</b></div>
+              <div class="split" aria-hidden="true">
+                <i style="width:{keep_pct}%;background:var(--keep)"></i>
+                <i style="width:{rev_pct}%;background:var(--review)"></i>
+                <i style="width:{rej_pct}%;background:var(--reject)"></i>
+              </div>
+              <div><span data-i18n="filterKeep"></span><b>{kept}</b><small>{percent(keep_pct)}</small></div>
+              <div><span data-i18n="filterReview"></span><b>{review}</b><small>{percent(rev_pct)}</small></div>
+              <div><span data-i18n="filterReject"></span><b>{rejected}</b><small>{percent(rej_pct)}</small></div>
+            </div>
+          </details>
         </div>
-      <div class="average"><div><small data-i18n="kpiAvg"></small><b>{avg_score_txt}</b></div>
-        <em style="--value:{avg_score or 0}%">{batch_grade}</em></div>
-      </section>
+      </div>
+      <label class="search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0"/></svg><input type="search" id="searchInput" aria-label="Search photos"/><kbd aria-hidden="true">/</kbd></label>
       <div class="actions">
+        <details id="langBar">
+          <summary aria-label="Language"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M3 12h18M12 2.5c-5 4-5 15 0 19 5-4 5-15 0-19"/></svg><span></span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="sheet">
+            <button data-lang="en" lang="en">English</button>
+            <button data-lang="zh-TW" lang="zh-TW">繁體中文</button>
+            <button data-lang="zh-CN" lang="zh-CN">简体中文</button>
+            <button data-lang="ja" lang="ja">日本語</button>
+          </div>
+        </details>
         <button id="copyKeepBtn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9z M15 6V3H4v13h2"/></svg><span data-i18n="btnCopyKeep"></span></button>
         <button id="exportCsvBtn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span data-i18n="btnExportCsv"></span></button>
-        <div class="lang-bar" id="langBar" role="group" aria-label="Language">
-          <button data-lang="en">EN</button><button data-lang="zh-TW">繁中</button>
-          <button data-lang="zh-CN">简中</button><button data-lang="ja">日本語</button>
-        </div>
       </div>
     </header>
     {partial_notice}
-    <nav class="filters" aria-label="Photo filters">
-      <button data-filter="all" style="--tone:var(--gold)" aria-pressed="true" class="active"><span data-i18n="filterAll"></span><b>{len(items)}</b></button>
-      <button data-filter="keep" style="--tone:var(--keep)" aria-pressed="false"><span data-i18n="filterKeep"></span><b>{kept}</b><small>{percent(keep_pct)}</small></button>
-      <button data-filter="review" style="--tone:var(--review)" aria-pressed="false"><span data-i18n="filterReview"></span><b>{review}</b><small>{percent(rev_pct)}</small></button>
-      <button data-filter="reject" style="--tone:var(--reject)" aria-pressed="false"><span data-i18n="filterReject"></span><b>{rejected}</b><small>{percent(rej_pct)}</small></button>
-      <button data-filter="dup" style="--tone:var(--dup)" aria-pressed="false"><span data-i18n="filterDup"></span><b>{dup_groups}</b></button>
-      <button data-filter="error" style="--tone:var(--muted)" aria-pressed="false"><span data-i18n="errorLabel"></span><b>{sum(i.get('verdict') == 'error' for i in items)}</b></button>
-    </nav>
-    <div class="dist" aria-hidden="true">
-      <i style="width:{keep_pct}%;background:var(--keep)"></i>
-      <i style="width:{rev_pct}%;background:var(--review)"></i>
-      <i style="width:{rej_pct}%;background:var(--reject)"></i>
-    </div>
     <div class="toolbar">
+      <nav class="filters" aria-label="Photo filters">
+        <button data-filter="all" style="--tone:var(--gold)" aria-pressed="true" class="active"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v12H3z M6 21h12 M3 14l5-5 6 6 3-3 4 4 M15 8h.1"/></svg><span data-i18n="filterAll"></span><b>{len(items)}</b></button>
+        <button data-filter="keep" style="--tone:var(--keep)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4q4-2 8 0t7 0v10q-3 2-7 0t-8 0"/></svg><span data-i18n="filterKeep"></span><b>{kept}</b></button>
+        <button data-filter="review" style="--tone:var(--review)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"/></svg><span data-i18n="filterReview"></span><b>{review}</b></button>
+        <button data-filter="reject" style="--tone:var(--reject)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg><span data-i18n="filterReject"></span><b>{rejected}</b></button>
+        <button data-filter="dup" style="--tone:var(--dup)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h14v13H7zM3 8v13h14"/></svg><span data-i18n="filterDup"></span><b>{dup_groups}</b></button>
+        <button data-filter="error" style="--tone:var(--muted)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 1.8 20h20.4L12 3Zm0 6v4m0 3.5h.01"/></svg><span data-i18n="errorLabel"></span><b>{sum(i.get('verdict') == 'error' for i in items)}</b></button>
+      </nav>
       <div class="tools">
-        <label class="search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0"/></svg><input type="search" id="searchInput" aria-label="Search photos"/></label>
-        <select id="warningFilter" class="sort-select"></select>
-        <select class="sort-select" id="sortSelect">
-          <option value="index" data-i18n="sortOrig">Sort: Original Order</option>
-          <option value="score-desc" data-i18n="sortHigh">Sort: Highest Score</option>
-          <option value="score-asc" data-i18n="sortLow">Sort: Lowest Score</option>
-          <option value="sharp-desc" data-i18n="sortSharp">Sort: Sharpest First</option>
-          <option value="exp-desc" data-i18n="sortExp">Sort: Best Exposure</option>
-        </select>
+        <label class="choice"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z"/></svg>
+          <select id="warningFilter"></select>
+        </label>
+        <label class="choice"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16m-4-4 4 4 4-4M13 5h8m-8 5h6m-6 5h4"/></svg>
+          <select id="sortSelect">
+            <option value="index" data-i18n="sortOrig">Sort: Original Order</option>
+            <option value="score-desc" data-i18n="sortHigh">Sort: Highest Score</option>
+            <option value="score-asc" data-i18n="sortLow">Sort: Lowest Score</option>
+            <option value="sharp-desc" data-i18n="sortSharp">Sort: Sharpest First</option>
+            <option value="exp-desc" data-i18n="sortExp">Sort: Best Exposure</option>
+          </select>
+        </label>
         <button id="fit" aria-pressed="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 8h10v8H7z"/></svg><span data-i18n="fitLabel"></span></button>
         <button id="detailsToggle" aria-pressed="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9m6 10V4m6 15v-7m5 7V7"/></svg><span data-i18n="showStats"></span></button>
       </div>
       <div class="tuning">
         <div class="view" role="group" aria-label="Preview size">
-          <button data-size="wide" aria-pressed="true"><svg aria-hidden="true" width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="16" height="12" rx="2"/><path d="M8 2v12m2-8h5m-5 4h4"/></svg><span data-i18n="wide"></span></button>
+          <button data-size="wide" aria-pressed="true"><svg aria-hidden="true" width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="2" width="16" height="12" rx="2"/><path d="M8 2v12m2-8h5m-5 4h4"/></svg></button>
           <button data-size="small" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="15.80" width="3.40" height="3.40" rx=".7"/></svg></button>
           <button data-size="medium" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="14.13" width="5.07" height="5.07" rx=".7"/></svg></button>
           <button data-size="large" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="8.40" height="8.40" rx=".7"/><rect x="10.80" y="0.80" width="8.40" height="8.40" rx=".7"/><rect x="0.80" y="10.80" width="8.40" height="8.40" rx=".7"/><rect x="10.80" y="10.80" width="8.40" height="8.40" rx=".7"/></svg></button>
         </div>
         <nav class="pager" aria-label="Pages">
           <select id="pageSize" aria-label="Photos per page"><option>12</option><option selected>24</option><option>48</option></select>
-          <button id="prevPage" aria-label="Previous">‹</button><output id="pageStatus" aria-live="polite"></output>
-          <button id="nextPage" aria-label="Next">›</button>
+          <button id="prevPage" aria-label="Previous"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><output id="pageStatus" aria-live="polite"></output>
+          <button id="nextPage" aria-label="Next"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
         </nav>
       </div>
     </div>
-    <div id="empty" data-i18n="emptyLabel" hidden></div>
     <div class="result-strip">
       <output id="matched" aria-live="polite"></output>
       <button id="clearFilters" hidden></button>
     </div>
+    <div id="empty" data-i18n="emptyLabel" hidden></div>
     <main class="grid" id="cardGrid"></main>
     <nav id="bottomPager" aria-label="Pages" hidden>
       <button id="backTop" aria-label="Back to top">↑</button>
@@ -632,9 +646,9 @@ def build_html_report(
         kpiTotal: 'Total Audited', kpiKeep: 'Keep (Publish)', kpiReview: 'Review', kpiReject: 'Reject (Cull)',
         kpiDup: 'Burst Clusters', kpiAvg: 'Avg Quality', dHashSub: '64-bit dHash',
         filterAll: 'All', filterKeep: 'Keep', filterReview: 'Review', filterReject: 'Reject', filterDup: 'Burst groups',
-        searchPlaceholder: 'Search filename, camera, issue...',
-        sortOrig: 'Sort: Original Order', sortHigh: 'Sort: Highest Score', sortLow: 'Sort: Lowest Score',
-        sortSharp: 'Sort: Sharpest First', sortExp: 'Sort: Best Exposure',
+        searchPlaceholder: 'Search by filename, camera or issue', sortLabel: 'Sort by',
+        sortOrig: 'Original Order', sortHigh: 'Highest Score', sortLow: 'Lowest Score',
+        sortSharp: 'Sharpest First', sortExp: 'Best Exposure',
         noPreview: 'No preview available', noExif: 'No EXIF', histLabel: 'HISTOGRAM',
         scoreSharpness: 'Sharpness', scoreExposure: 'Exposure', scoreNoise: 'Noise Clean',
         scoreColor: 'Color', scoreComposition: 'Composition', scoreResolution: 'Resolution',
@@ -710,9 +724,9 @@ def build_html_report(
         kpiTotal: '審核總數', kpiKeep: '保留 (可發佈)', kpiReview: '待覆核', kpiReject: '淘汰 (篩走)',
         kpiDup: '連拍重複組', kpiAvg: '平均質素分', dHashSub: '64-bit 感知哈希',
         filterAll: '全部', filterKeep: '保留', filterReview: '待覆核', filterReject: '淘汰', filterDup: '連拍組',
-        searchPlaceholder: '搜尋檔名、相機型號、問題標籤...',
-        sortOrig: '排序：原始順序', sortHigh: '排序：最高分優先', sortLow: '排序：最低分優先',
-        sortSharp: '排序：最銳利優先', sortExp: '排序：最佳曝光優先',
+        searchPlaceholder: '搜尋檔名、相機或問題', sortLabel: '排序方式',
+        sortOrig: '原始順序', sortHigh: '最高分優先', sortLow: '最低分優先',
+        sortSharp: '最銳利優先', sortExp: '最佳曝光優先',
         noPreview: '無預覽圖', noExif: '無 EXIF', histLabel: 'RGB 直方圖',
         scoreSharpness: '銳利度', scoreExposure: '曝光動態', scoreNoise: '噪點純淨',
         scoreColor: '色彩表現', scoreComposition: '構圖平衡', scoreResolution: '解像度',
@@ -788,9 +802,9 @@ def build_html_report(
         kpiTotal: '审核总数', kpiKeep: '保留 (可发布)', kpiReview: '待复核', kpiReject: '淘汰 (剔除)',
         kpiDup: '连拍重复组', kpiAvg: '平均质量分', dHashSub: '64-bit 感知哈希',
         filterAll: '全部', filterKeep: '保留', filterReview: '待复核', filterReject: '淘汰', filterDup: '连拍组',
-        searchPlaceholder: '搜索文件名、相机型号、问题标签...',
-        sortOrig: '排序：原始顺序', sortHigh: '排序：最高分优先', sortLow: '排序：最低分优先',
-        sortSharp: '排序：最清晰优先', sortExp: '排序：最佳曝光优先',
+        searchPlaceholder: '搜索文件名、相机或问题', sortLabel: '排序方式',
+        sortOrig: '原始顺序', sortHigh: '最高分优先', sortLow: '最低分优先',
+        sortSharp: '最清晰优先', sortExp: '最佳曝光优先',
         noPreview: '无预览图', noExif: '无 EXIF', histLabel: 'RGB 直方图',
         scoreSharpness: '清晰度', scoreExposure: '曝光动态', scoreNoise: '噪点纯净',
         scoreColor: '色彩表现', scoreComposition: '构图平衡', scoreResolution: '分辨率',
@@ -866,9 +880,9 @@ def build_html_report(
         kpiTotal: '監査枚数', kpiKeep: '採用 (公開可)', kpiReview: '要確認', kpiReject: '不採用 (除外)',
         kpiDup: '連写グループ', kpiAvg: '平均スコア', dHashSub: '64-bit dHash',
         filterAll: 'すべて', filterKeep: '採用', filterReview: '要確認', filterReject: '不採用', filterDup: '連写グループ',
-        searchPlaceholder: 'ファイル名・カメラ・課題で検索...',
-        sortOrig: '並び替え：元の順', sortHigh: '並び替え：高スコア順', sortLow: '並び替え：低スコア順',
-        sortSharp: '並び替え：シャープ順', sortExp: '並び替え：適正露出順',
+        searchPlaceholder: 'ファイル名・カメラ・問題を検索', sortLabel: '並び替え',
+        sortOrig: '元の順', sortHigh: '高スコア順', sortLow: '低スコア順',
+        sortSharp: 'シャープ順', sortExp: '適正露出順',
         noPreview: 'プレビューなし', noExif: 'EXIFなし', histLabel: 'RGBヒストグラム',
         scoreSharpness: 'シャープネス', scoreExposure: '露出レンジ', scoreNoise: 'ノイズ耐性',
         scoreColor: '色彩評価', scoreComposition: '構図バランス', scoreResolution: '解像度',
@@ -958,13 +972,23 @@ def build_html_report(
       document.title = t.title;
       try {{ localStorage.setItem('pq_report_lang', currentLang); }} catch (_) {{}}
 
-      document.querySelectorAll('#langBar button').forEach(b => b.classList.toggle('active', b.dataset.lang === currentLang));
+      document.querySelector('#langBar summary span').textContent =
+        ({{en:'EN','zh-TW':'繁中','zh-CN':'简中',ja:'日本語'}})[currentLang];
+      document.querySelectorAll('#langBar button').forEach(b =>
+        b.setAttribute('aria-pressed', String(b.dataset.lang === currentLang)));
+      document.getElementById('sortSelect').setAttribute('aria-label', t.sortLabel);
+      for (const id of ['fit', 'detailsToggle', 'copyKeepBtn', 'exportCsvBtn']) {{
+        const btn = document.getElementById(id);
+        btn.title = t[btn.querySelector('[data-i18n]').dataset.i18n];
+        btn.setAttribute('aria-label', btn.title);
+      }}
       document.querySelectorAll('[data-i18n]').forEach(el => {{
         const k = el.dataset.i18n;
         if (t[k]) el.textContent = t[k];
       }});
       const searchEl = document.getElementById('searchInput');
-      if (searchEl && t.searchPlaceholder) searchEl.placeholder = t.searchPlaceholder;
+      searchEl.placeholder = t.searchPlaceholder;
+      searchEl.setAttribute('aria-label', t.searchPlaceholder);
 
       document.querySelectorAll('.view button').forEach(b => {{
         b.title = t[b.dataset.size];
@@ -1026,6 +1050,24 @@ def build_html_report(
     const cards = Array.from(source.querySelectorAll('.card'));
     const photo = i => cardsByIndex[i].querySelector('.preview-img')?.getAttribute('src');
     const cardsByIndex = cards.slice();
+
+    // Reuse embedded previews. The album cover stays the same when filters change.
+    const cover = document.querySelector('.prints');
+    const picks = cards.filter(c => c.dataset.verdict === 'keep' && c.querySelector('.preview-img'));
+    const covers = (picks.length ? picks : cards.filter(c => c.querySelector('.preview-img'))).slice(0, 3);
+    if (covers.length) {{
+      // Lay the middle print on top of the two angled edges.
+      if (covers.length === 3) covers.push(covers.splice(1, 1)[0]);
+      cover.replaceChildren(...covers.map(c => {{
+        const img = c.querySelector('.preview-img').cloneNode();
+        img.className = '';
+        img.alt = '';
+        img.loading = 'eager';
+        return img;
+      }}));
+    }}
+    const cameras = new Set(REPORT_DATA.items.map(it => it.cameraModel).filter(Boolean));
+    if (cameras.size === 1) document.querySelector('.camera').textContent = [...cameras][0];
     const perPage = document.getElementById('pageSize');
     const prev = document.getElementById('prevPage');
     const next = document.getElementById('nextPage');
@@ -1094,7 +1136,35 @@ def build_html_report(
     }}
 
     document.querySelectorAll('#langBar button').forEach(btn => {{
-      btn.addEventListener('click', () => applyLang(btn.dataset.lang));
+      btn.addEventListener('click', () => {{
+        applyLang(btn.dataset.lang);
+        const picker = btn.closest('details');
+        picker.open = false;
+        picker.querySelector('summary').focus();
+      }});
+    }});
+
+    const menus = document.querySelectorAll('header details');
+    function dismissMenus(e) {{
+      menus.forEach(menu => {{
+        if (!menu.contains(e.target)) menu.open = false;
+      }});
+    }}
+    document.addEventListener('click', dismissMenus);
+    document.addEventListener('focusin', dismissMenus);
+    document.addEventListener('keydown', e => {{
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || wrap.inert) return;
+      if (e.key === 'Escape') {{
+        menus.forEach(menu => {{
+          if (menu.open) {{
+            menu.open = false;
+            menu.querySelector('summary').focus();
+          }}
+        }});
+      }} else if (e.key === '/' && !e.target.matches('input,select,textarea')) {{
+        e.preventDefault();
+        document.getElementById('searchInput').focus();
+      }}
     }});
 
     document.querySelectorAll('.filters button').forEach(btn => {{

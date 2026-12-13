@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 
@@ -6,8 +7,12 @@ import pytest
 from src.report import build_html_report
 
 
+def chrome_path():
+    return os.environ.get('CHROME_BIN') or shutil.which('google-chrome') or shutil.which('chromium')
+
+
 def test_report_navigation(tmp_path):
-    chrome = shutil.which("google-chrome") or shutil.which("chromium")
+    chrome = chrome_path()
     if not chrome:
         pytest.skip("Chrome required for browser test")
     rows = [dict(url=f"https://example.org/p{i}.jpg", overallScore=i % 100,
@@ -81,7 +86,7 @@ def demo_report():
 
 def test_responsive_report(tmp_path):
     import html
-    chrome = shutil.which('google-chrome') or shutil.which('chromium')
+    chrome = chrome_path()
     if not chrome:
         pytest.skip('Chrome required for browser test')
     # Resize the same iframe to exercise reflow without relying on Chrome's window minimum.
@@ -105,6 +110,16 @@ def test_responsive_report(tmp_path):
         check(pick('.photo-details table').rows.length>=2, 'region table');
         check(pick('.photo-details td').textContent.endsWith('%'), 'exposure percent');
         check(pick('#matched').textContent.includes('4 / 4'), 'initial count');
+        check(pick('.prints img') && !pick('.prints .preview-img'), 'separate album cover');
+        check(pick('.result-strip').offsetHeight===0, 'no repeated total');
+        pick('#batch summary').click();
+        check(pick('#processingCounts').offsetHeight>0, 'summary');
+        pick('#langBar summary').click();
+        check(!pick('#batch').open && pick('#langBar').open, 'one menu');
+        pick('[data-lang="ja"]').click();
+        check(!pick('#langBar').open && pick('#langBar summary span').textContent==='日本語', 'language');
+        d.body.dispatchEvent(new d.defaultView.KeyboardEvent('keydown',{key:'/',bubbles:true}));
+        check(d.activeElement===pick('#searchInput'), 'search shortcut');
         for (const [w,h] of [[320,640],[390,844],[844,390],[768,1024],[1024,768],[1280,800],[2048,1152],[2560,1440]]) {
           frame.width = w; frame.height = h;
           void frame.offsetWidth;
@@ -157,6 +172,7 @@ def test_responsive_report(tmp_path):
         check(!pick('.analysis:not([hidden])'), 'collapse all');
         pick('[data-filter="error"]').click();
         check(!pick('#empty').hidden, 'zero matches');
+        check(pick('.result-strip').offsetHeight>0, 'visible filter count');
         check(!pick('#clearFilters').hidden && pick('#matched').textContent.includes('0 / 4'), 'clear action');
         pick('#clearFilters').click();
         check(pick('#empty').hidden && pick('#clearFilters').hidden, 'clear filters');
