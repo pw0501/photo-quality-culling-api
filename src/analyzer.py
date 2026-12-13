@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+import cv2
 
 from .memory import guard_decode
 from .photography import inspect_photo
-from PIL import ExifTags, Image, ImageDraw, ImageFilter, ImageOps
+from PIL import ExifTags, Image, ImageFilter, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 100_000_000  # Prevent decompression bombs (~100MP max)
 
@@ -243,7 +244,8 @@ def _compute_saliency_and_focus(
 
     # Build 2D perceptual saliency map on interior grid (h-2, w-2)
     ih, iw = grad_mag.shape
-    rgb_inner = rgb_arr[1:-1, 1:-1, :].astype(np.float32)
+    del gx, gy, g
+    rgb_inner = rgb_arr[1:-1, 1:-1, :]
 
     bh = max(1, int(h * 0.08))
     bw = max(1, int(w * 0.08))
@@ -255,12 +257,22 @@ def _compute_saliency_and_focus(
             rgb_arr[bh : h - bh, w - bw :, :].reshape(-1, 3),
         ],
         axis=0,
-    ).astype(np.float32)
-    bg_median = np.median(border_pixels, axis=0)
+    )
+    bg_median = np.median(border_pixels, axis=0).astype(np.float32)
+    del border_pixels
 
-    color_dist = np.sqrt(np.sum((rgb_inner - bg_median) ** 2, axis=-1))
+    # Accumulate one channel at a time instead of allocating full RGB float arrays.
+    color_dist = np.zeros((ih, iw), dtype=np.float32)
+    scratch = np.empty_like(color_dist)
+    for i in range(3):
+        np.subtract(rgb_inner[:, :, i], bg_median[i], out=scratch)
+        np.square(scratch, out=scratch)
+        color_dist += scratch
+    del scratch
+    np.sqrt(color_dist, out=color_dist)
     cd_max = float(np.percentile(color_dist, 98)) + 1e-4
-    color_sal = np.clip(color_dist / cd_max, 0.0, 1.2)
+    color_dist /= cd_max
+    color_sal = np.clip(color_dist, 0.0, 1.2, out=color_dist)
 
     ed_max = float(np.percentile(grad_mag, 98)) + 1e-4
     edge_sal = np.clip(grad_mag / ed_max, 0.0, 1.2)
@@ -270,8 +282,8 @@ def _compute_saliency_and_focus(
     center_prior = np.exp(-0.85 * (xx * xx + yy * yy))
 
     saliency = (0.45 * color_sal + 0.35 * edge_sal + 0.20) * (0.45 + 0.55 * center_prior)
-    sal_p72 = float(np.percentile(saliency, 72))
-    sal_p40 = float(np.percentile(saliency, 40))
+    del color_sal, color_dist, edge_sal, center_prior
+    sal_p40, sal_p72 = np.percentile(saliency, [40, 72])
 
     subject_mask = saliency >= sal_p72
     bg_mask = saliency <= sal_p40
@@ -401,10 +413,8 @@ def _compute_exposure_and_histogram(
     ev_shift = max(-2.5, min(2.5, ev_shift))
 
     # 24-bin normalized histogram (0-100) for Luma, R, G, B
-    bins = np.linspace(0, 256, 25)
-
     def _norm_hist(channel: np.ndarray) -> list[int]:
-        counts, _ = np.histogram(channel, bins=bins)
+        counts = cv2.calcHist([channel], [0], None, [24], [0, 256]).ravel()
         peak = float(np.max(counts)) or 1.0
         return [int(round((float(c) / peak) * 100.0)) for c in counts]
 
@@ -762,9 +772,9 @@ def _subject_mask(rgb: np.ndarray) -> np.ndarray:
     # Adapt to light grey backgrounds without relaxing the separate border QA rule.
     floor = max(210, int(np.median(edges.min(axis=1))) - 15)
     light = (pixels.min(axis=2) >= floor) & (np.ptp(pixels, axis=2) <= 22)
-    padded = ImageOps.expand(Image.fromarray(light.astype(np.uint8)), border=1, fill=1)
-    ImageDraw.floodfill(padded, (0, 0), 2)
-    subject = Image.fromarray((np.asarray(padded)[1:-1, 1:-1] != 2).astype(np.uint8))
+    padded = np.pad(light.astype(np.uint8), 1, constant_values=1)
+    cv2.floodFill(padded, None, (0, 0), 2, flags=4)
+    subject = Image.fromarray((padded[1:-1, 1:-1] != 2).astype(np.uint8))
     return np.asarray(subject.resize((w, h), Image.Resampling.NEAREST), dtype=bool)
 
 
@@ -1007,6 +1017,18 @@ def analyze_image_bytes(
                             img_format, exif_data, shutter_sec, analysis_rgb, gray)
 
 
+def _exposure_limit(exposure, warnings):
+    """Bound a high global score when localized clipping deserves inspection."""
+    cap = 100.0
+    if 'highlights' in warnings:
+        cap = min(cap, max(82, 96 - exposure['highlightClipPct']))
+    if 'shadows' in warnings:
+        cap = min(cap, max(82, 96 - exposure['shadowClipPct'] * .6))
+    if 'channel' in warnings:
+        cap = min(cap, 96)
+    return round(min(cap, exposure['exposureScore']), 1)
+
+
 def _score_photo(image_bytes, url, config, include_thumbnail, width, height,
                  img_format, exif_data, shutter_sec, analysis_rgb, analysis_gray_img):
     file_size_bytes = len(image_bytes)
@@ -1030,6 +1052,10 @@ def _score_photo(image_bytes, url, config, include_thumbnail, width, height,
     exposure = _compute_exposure_and_histogram(
         analysis_rgb_arr, analysis_gray_arr, foreground=foreground,
     )
+    diagnostics = inspect_photo(analysis_rgb_arr, analysis_gray_arr, focus['subjectMask'], foreground,
+                                portraits=config.check_headroom)
+    raw_exposure = exposure['exposureScore']
+    exposure['exposureScore'] = _exposure_limit(exposure, diagnostics['photographyWarnings'])
     noise_level = _compute_noise(analysis_gray_img, analysis_gray_arr)
     noise_score = round(max(0.0, 100.0 - noise_level), 1)
 
@@ -1140,8 +1166,8 @@ def _score_photo(image_bytes, url, config, include_thumbnail, width, height,
         recommendations.append('Check the exposure against the configured minimum.')
     result: dict[str, Any] = {
         **metrics,
-        **inspect_photo(analysis_rgb_arr, analysis_gray_arr, focus['subjectMask'], foreground,
-                        portraits=config.check_headroom),
+        **diagnostics,
+        'globalExposureScore': raw_exposure,
         'sha256': hashlib.sha256(image_bytes).hexdigest(),
         'minWhiteBackgroundPct': config.min_white_pct,
         'url': url,

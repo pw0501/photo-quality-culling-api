@@ -356,7 +356,10 @@ def build_html_report(
         issues_html = ''.join(
             f'<span class="issue-tag {"critical" if iss in critical else "advisory"}" data-issue="{html.escape(iss)}">{html.escape(iss.replace("_", " "))}</span>'
             for iss in issues_list
-        ) or '<span class="ok-tag" data-i18n="passedAll">✓ Applicable service terms govern warranties and liability, including the Apify Standard Actor Contract where it applies. Mandatory rights remain unchanged. See the Actor README for storage and removal instructions.</span>'
+        )
+        if not issues_html and not item.get('photographyWarnings'):
+            issues_html = '<span class="ok-tag" data-i18n="passedAll">No issues flagged</span>'
+
 
         if item.get('backgroundInfo'):
             issues_html += '<span class="issue-tag info" data-issue="background_info">Background info</span>'
@@ -467,6 +470,7 @@ def build_html_report(
                 'bokehRatio': item.get('bokehRatio'),
                 'focusDiagnosis': focus_diag,
                 'exposureScore': exposure,
+                'globalExposureScore': item.get('globalExposureScore', exposure),
                 'exposureStatus': exp_status,
                 'brightnessMean': item.get('brightnessMean'),
                 'highlightClipPct': item.get('highlightClipPct'),
@@ -671,7 +675,7 @@ def build_html_report(
         specExp: 'Exposure', specClip: 'Hi / Lo Clip', specWhiteBg: 'White BG', specTone: 'WB / Tone',
         colSubject: 'Subject', colBackground: 'Background', colAccent: 'Accent', colOverall: 'Overall',
         wheelSubj: 'Subj', wheelBg: 'BG', wheelTgt: 'Grade', recipeLbl: 'LR Recipe:',
-        passedAll: '✓ Applicable service terms govern warranties and liability, including the Apify Standard Actor Contract where it applies. Mandatory rights remain unchanged. See the Actor README for storage and removal instructions.', adviceTitle: 'Studio Diagnostics & Advice',
+        passedAll: '✓ No issues flagged', adviceTitle: 'Studio Diagnostics & Advice',
         copiedToast: 'Copied to clipboard!',
         verdicts: {{ keep: '✓ KEEP', review: '⚠ REVIEW', reject: '✕ REJECT', error: 'ERROR' }},
         expMap: {{ well_exposed: 'Balanced overall', overexposed: 'Overexposed', underexposed: 'Underexposed', low_contrast: 'Flat Contrast' }},
@@ -754,7 +758,7 @@ def build_html_report(
         specExp: '曝光狀態', specClip: '高光/暗部溢位', specWhiteBg: '純白底率', specTone: '色溫估計',
         colSubject: '主體顏色', colBackground: '背景顏色', colAccent: '點綴強調色', colOverall: '整體色調',
         wheelSubj: '主體', wheelBg: '背景', wheelTgt: '調色', recipeLbl: '修圖參數：',
-        passedAll: '✓ 保證及責任限制按適用服務條款（包括適用時的 Apify 標準合約）處理，不影響法定權利。資料保留及移除方法見 Actor 使用說明。', adviceTitle: '智能診斷與修圖建議',
+        passedAll: '✓ 未發現問題', adviceTitle: '智能診斷與修圖建議',
         copiedToast: '已複製到剪貼簿！',
         verdicts: {{ keep: '✓ 保留', review: '⚠ 待覆核', reject: '✕ 淘汰', error: '錯誤' }},
         expMap: {{ well_exposed: '整體曝光均衡', overexposed: '高光過曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
@@ -837,7 +841,7 @@ def build_html_report(
         specExp: '曝光状态', specClip: '高光/暗部溢出', specWhiteBg: '纯白底率', specTone: '色温估计',
         colSubject: '主体颜色', colBackground: '背景颜色', colAccent: '点缀强调色', colOverall: '整体色调',
         wheelSubj: '主体', wheelBg: '背景', wheelTgt: '调色', recipeLbl: '修图参数：',
-        passedAll: '✓ 保证及责任限制按适用服务条款（包括适用时的 Apify 标准合同）处理，不影响法定权利。数据保留及移除方法见 Actor 使用说明。', adviceTitle: '智能诊断与修图建议',
+        passedAll: '✓ 未发现问题', adviceTitle: '智能诊断与修图建议',
         copiedToast: '已复制到剪贴板！',
         verdicts: {{ keep: '✓ 保留', review: '⚠ 待复核', reject: '✕ 淘汰', error: '错误' }},
         expMap: {{ well_exposed: '整體曝光均衡', overexposed: '高光过曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
@@ -920,7 +924,7 @@ def build_html_report(
         specExp: '露出判定', specClip: '白飛び/黒潰れ', specWhiteBg: '白背景率', specTone: '色温度推定',
         colSubject: '被写体の色', colBackground: '背景の色', colAccent: 'アクセント色', colOverall: '全体トーン',
         wheelSubj: '被写体', wheelBg: '背景', wheelTgt: '調色', recipeLbl: '現像レシピ:',
-        passedAll: '✓ 保証と責任の範囲は、該当する場合の Apify 標準契約を含む適用規約に従います。法律上の権利は制限されません。保存と削除については Actor の説明をご覧ください。', adviceTitle: 'スタジオ診断・現像アドバイス',
+        passedAll: '✓ 問題は検出されませんでした', adviceTitle: 'スタジオ診断・現像アドバイス',
         copiedToast: 'クリップボードにコピーしました！',
         verdicts: {{ keep: '✓ 採用', review: '⚠ 要確認', reject: '✕ 不採用', error: 'エラー' }},
         expMap: {{ well_exposed: '全体は適正露出', overexposed: '露出オーバー', underexposed: '露出アンダー', low_contrast: '低コントラスト' }},
@@ -1252,7 +1256,7 @@ def build_html_report(
     }}
 
     document.getElementById('exportCsvBtn').addEventListener('click', () => {{
-      const cols = ['sku','variantId','productRank','productFillPct','subjectAreaPct','subjectBoxPct','isExactDuplicate','sha256','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup','photographyWarnings','frameHighlightPct','frameShadowPct','tiltDegrees','rotationCorrectionDeg','tiltConfidence','thirdsDistancePct','headroomPct'];
+      const cols = ['sku','variantId','productRank','productFillPct','subjectAreaPct','subjectBoxPct','isExactDuplicate','sha256','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup','photographyWarnings','frameHighlightPct','frameShadowPct','tiltDegrees','rotationCorrectionDeg','tiltConfidence','thirdsDistancePct','headroomPct','globalExposureScore'];
       const rows = [cols.join(',')];
       REPORT_DATA.items.forEach(it => {{
         rows.push(cols.map(k => csvCell(it[k])).join(','));
