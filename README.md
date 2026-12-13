@@ -2,7 +2,7 @@
 
 Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-## Before you run · v1.6
+## Before you run · v1.6.1
 
 **Back up the originals. Always inspect them before deleting, editing, publishing or making business decisions.** The Actor neither modifies nor deletes your source images. Keep, review, reject, duplicate, composition and editing suggestions are automated estimates. An important image can be rejected and a poor image can pass. Scores do not establish authenticity, ownership, consent, technical suitability or marketplace acceptance.
 
@@ -35,16 +35,17 @@ The service provides decision support. Accuracy, availability, security, error-f
 
 Before starting a paid run, review the Pricing tab and set a spending limit. Successfully analyzed duplicates and rejected images count. A new run can incur new charges. See Limits and billing below.
 
-## Photography review · v1.6
+## Photography review · v1.6.1
 
 Use the warning menu above search in REPORT.html to review a batch. Open any preview to switch between Original (unmarked preview), Exposure, Thirds, Level, Subject and Detail. The offline viewer uses normalized guides on a preview. It never rotates or edits the input.
 
 - Exposure shows 24 × 16 cells containing at least 10% near-white (red, luminance ≥250), near-black (blue, ≤5) or saturated color (amber, any channel ≥254 outside near-white). Percentages use the analysis raster. Inspect the full frame and estimated subject/background separately. A highlight warning can trigger at 2% of the subject or frame, or at 0.2% of the frame with a concentrated patch. Shadows use 5% or a concentrated 0.5%. A detected product backdrop is excluded from alarms and RGB percentages. Bright reflections and deliberate dark scenes can still trigger review.
 - Level estimates roll from long horizontal or vertical lines within 15°. Positive angles are clockwise. Use `rotationCorrectionDeg` for the reverse adjustment. Review starts at 1.5°. Weak or conflicting references can return null. Agreement is a geometric heuristic. A sloping roof can look like a horizon. Left/right vertical divergence ≥4° flags possible perspective distortion.
 - Subject marks the estimated foreground or visual saliency center. Thirds distance uses coordinates normalized by width and height. Edge contact is checked for isolated products. Optional `checkHeadroom` defaults to true and estimates clearance above the largest detected frontal face locally. Under 3% prompts review. It does not identify people. Hair, hats and profiles can mislead the estimate. Detail marks strong local edges, not camera AF points.
-- `photographyWarnings` and the summary counts `photographyReviewCount` and `photographyWarningCounts` are advisory and independent of grade, verdict and global exposure. The report filter also includes existing global over/underexposure alerts. Use the dataset for per-region measurements and CSV for key figures. Start a new run for this release.
+- `photographyWarnings` and the summary counts `photographyReviewCount` and `photographyWarningCounts` identify areas for manual review. In v1.6.1, clipping warnings can lower the exposure score, which feeds the grade and verdict. Other photography warnings remain advisory. The report filter also includes existing global over/underexposure alerts. Use the dataset for per-region measurements and CSV for key figures. Start a new run for this release. The Actor definition uses 1.6 and the run summary identifies patch 1.6.1.
+- The dataset and report CSV retain the original whole-image score as `globalExposureScore`. The displayed `exposureScore` uses the lowest applicable limit or the original score if lower. Highlights cap it at max(82, 96 − highlightClipPct), shadows at max(82, 96 − 0.6 × shadowClipPct), and channel clipping at 96. Limits do not stack. Check your exposure threshold before reusing it.
 
-## Try it · v1.6
+## Try it · v1.6.1
 
 Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.6` and the Console assigns a separate build number.
 

@@ -86,7 +86,7 @@ async def download(client, url, max_bytes=2048 * MIB, *, upload=False, workbook=
             request = httpx.Request(
                 'GET', target.copy_with(host=address),
                 headers={'Host': target.netloc.decode('ascii'), 'Accept-Encoding': 'identity',
-                         'User-Agent': 'PhotoQualityCullingAPI/1.6', **headers},
+                         'User-Agent': 'PhotoQualityCullingAPI/1.6.1', **headers},
                 extensions={'sni_hostname': target.raw_host.decode('ascii'),
                             'timeout': httpx.Timeout(timeout).as_dict()},
             )

@@ -51,3 +51,15 @@ def release_cache(f):
         os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
     except (AttributeError, OSError):
         pass
+
+
+def discard_read_pages(stream, start):
+    """Hint that complete pages already consumed from a temporary ZIP may be reclaimed."""
+    end = stream.tell() // 4096 * 4096
+    if end <= start:
+        return start
+    try:
+        os.posix_fadvise(stream.fileno(), start, end - start, os.POSIX_FADV_DONTNEED)
+    except (AttributeError, OSError):
+        pass  # Windows, in-memory archives or filesystems without advisory eviction.
+    return end

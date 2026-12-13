@@ -19,6 +19,7 @@ from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_group
 from .catalog import Source, excel_products, input_sources, rank_products
 from .archives import open_archive as _open_archive
 from .download import public_client, validate_upload_selection, MIB, describe_error, download as _download_bytes
+from .memory import discard_read_pages
 from .progress import Progress, ProgressError
 from .report import build_html_report
 
@@ -240,6 +241,7 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
                 members = _zip_members(archive)
                 Actor.log.info('ZIP: %d images queued / 待處理', len(members))
                 successes = 0
+                discarded = 0
                 for member in members:
                     if successes >= limit or len(rows) >= row_limit:
                         break
@@ -249,6 +251,9 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
                         if member.file_size > MAX_SINGLE_IMAGE_BYTES:
                             raise ValueError('ZIP image exceeds 50 MiB / 單張圖片過大')
                         img = await asyncio.to_thread(archive.read, member)
+                        # Large ZIP reads can charge filesystem cache to the container.
+                        if stream.tell() - discarded >= 32 * MIB:
+                            discarded = discard_read_pages(stream, discarded)
                     except Exception as exc:
                         img = exc
                     try:
@@ -441,7 +446,7 @@ async def main() -> None:
         partial = bool(skipped or pending)
         report = data.get('generateReport', True)
         summary = {
-            'releaseVersion': '1.6',
+            'releaseVersion': '1.6.1',
             'privacyMode': private,
             'cleanupCheckpoints': progress.cleanup_enabled,
             'reviewNotice': 'Automated estimates only. Back up originals and review manually before deleting, editing or publishing. Keep results and signed links private.',
