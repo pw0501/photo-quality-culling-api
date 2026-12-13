@@ -18,7 +18,7 @@ from apify import Actor
 
 from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
 from .catalog import Source, excel_products, input_sources, rank_products
-from .download import MIB, describe_error, download as _download_bytes
+from .download import validate_upload_selection, MIB, describe_error, download as _download_bytes
 from .progress import Progress, ProgressError
 from .report import build_html_report
 
@@ -253,7 +253,7 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
     except ProgressError:
         raise
     except Exception as exc:
-        rows.append(await process(label, exc))
+        rows.append(await process(label, exc.with_traceback(None)))
     return rows, thumbs, skipped
 
 
@@ -316,6 +316,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
 async def main() -> None:
     async with Actor:
         data = await Actor.get_input() or {}
+        validate_upload_selection(data)
         workbook = data.get('productWorkbook')
         if workbook:
             async with httpx.AsyncClient(timeout=30) as client:
@@ -433,8 +434,9 @@ async def main() -> None:
         await Actor.set_value('SUMMARY', summary)
         await Actor.set_value('OUTPUT', summary)
         if report:
-            html = build_html_report(published, summary, thumbnails=thumbnails,
+            html = await asyncio.to_thread(build_html_report, published, summary, thumbnails=thumbnails,
                                      default_lang=data.get('reportLanguage', 'en'))
+            thumbnails.clear()
             await Actor.set_value('REPORT.html', html, content_type='text/html; charset=utf-8')
         if errors and not successful:
             raise RuntimeError('No images analyzed / 未能分析任何圖片。Check SUMMARY and Dataset. ' + errors[0]['error'])

@@ -544,6 +544,10 @@ def build_html_report(
         ensure_ascii=False,
     ).replace('</', '<\\/')
 
+    # Release per-card strings and the metadata list before building the full report.
+    del client_items
+    card_source = ''.join(cards_html)
+    del cards_html
     return f"""<!DOCTYPE html>
 <html lang="{html.escape(default_lang)}">
 <head>
@@ -946,7 +950,7 @@ def build_html_report(
       </select>
     </nav>
     <main class="grid" id="cardGrid"></main>
-    <template id="cardSource">{"".join(cards_html)}</template>
+    <template id="cardSource">{card_source}</template>
   </div>
 
   <div class="toast" id="toast">Copied!</div>

@@ -1,4 +1,5 @@
 """Same-run recovery: immutable analysis batches and a fail-closed publish cursor."""
+import asyncio
 import hashlib
 import json
 import time
@@ -67,7 +68,7 @@ class Progress:
             self.state['batches'] += 1
             self.state['saved'] += len(self.buffer)
             self.buffer = []
-            trim()
+            await asyncio.to_thread(trim)
             elapsed = time.monotonic() - self.start
             estimate = None if remaining is None else round(elapsed * remaining / max(1, self.index - self.reused))
             self.state.update(rssMiB=resident_mib(), limitMiB=limit_mib(),

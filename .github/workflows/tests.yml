@@ -1,5 +1,6 @@
 name: Photo audit tests
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -25,7 +26,7 @@ jobs:
           docker pull n8nio/n8n:stable
           docker run --rm --network none -e N8N_DIAGNOSTICS_ENABLED=false -v "$PWD/workflows:/fixtures:ro" n8nio/n8n:stable import:workflow --input=/fixtures/photo-review.json
   stress:
-    if: github.event_name == 'pull_request' && github.head_ref == 'performance/v1-4-bounded-batches'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'performance/'))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -42,13 +43,9 @@ jobs:
           persist-credentials: false
       - name: Build offline test environment
         run: |
-          docker build -t photo-load - <<'EOF'
-          FROM python:3.12-slim
-          WORKDIR /repo
-          EOF
-          docker run --rm -v "$PWD:/repo" photo-load pip install --target /repo/.load-packages -r requirements.txt
+          docker run --rm -w /repo -v "$PWD:/repo" python:3.12-slim pip install --target /repo/.load-packages -r requirements.txt
       - name: Run under a hard RAM limit with no swap
         run: |
           docker run --rm --network none --memory=${{ matrix.memory }}m --memory-swap=${{ matrix.memory }}m \
             -e OPENBLAS_NUM_THREADS=1 -e PYTHONPATH=/repo/.load-packages:/repo -v "$PWD:/repo:ro" \
-            photo-load python -u tests/stress_photos.py ${{ matrix.photos }} ${{ matrix.memory }}
+            -w /repo python:3.12-slim python -u tests/stress_photos.py ${{ matrix.photos }} ${{ matrix.memory }}
