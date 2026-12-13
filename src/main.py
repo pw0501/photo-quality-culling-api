@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import io
 import os
 import zipfile
@@ -13,7 +14,7 @@ import httpx
 from apify import Actor
 
 from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
-from .catalog import Source, input_sources, rank_products
+from .catalog import Source, excel_products, input_sources, rank_products
 from .report import build_html_report
 
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # 200 MB cap (supports batch .zip archives)
@@ -227,7 +228,7 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
     previews = MAX_PREVIEWS if data.get('generateReport', True) else 0
     position = skipped = successes = 0
     remaining = MAX_IMAGES
-    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.1'}) as client:
+    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.2'}) as client:
         while position < len(sources) and remaining:
             allowance = remaining if budget is None else min(remaining, budget - successes)
             if allowance <= 0:
@@ -267,6 +268,12 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
 async def main() -> None:
     async with Actor:
         data = await Actor.get_input() or {}
+        workbook = data.get('productWorkbook')
+        if workbook:
+            async with httpx.AsyncClient(timeout=30) as client:
+                raw = await _download_bytes(client, workbook, max_bytes=5 * 1024 * 1024)
+            products = await asyncio.to_thread(excel_products, raw)
+            data = {**data, 'products': [*(data.get('products') or []), *products]}
         sources = await input_sources(data)
         demo = sources[0].sample is not None
         budget = _image_budget(demo)
@@ -281,10 +288,23 @@ async def main() -> None:
             detect_duplicates=data.get('detectDuplicates', True),
             duplicate_threshold=int(data.get('duplicateThreshold', 8)),
             include_gps=data.get('includeGps', False),
+            min_exposure_score=float(data.get('minExposureScore', 0)),
+            min_white_pct=float(data.get('minWhiteBackgroundPct', 85)),
+            white_rgb=int(data.get('whiteMinRgb', 240)),
+            max_noise=float(data.get('maxNoiseLevel', 45)),
+            min_fill_pct=float(data.get('minProductFillPct', 0)),
             sharpness_min=float(data.get('minSharpness', 0)),
         )
         rows, thumbnails, skipped, pending = await _collect(sources, config, data, budget)
         duplicate_count = annotate_duplicate_groups(rows, config.duplicate_threshold) if config.detect_duplicates else 0
+        # Byte identity across the batch is informational. Keep variant decisions isolated.
+        copies = Counter(i['sha256'] for i in rows if i['status'] == 'ok')
+        seen = set()
+        for row in rows:
+            digest = row.get('sha256')
+            row.update(isExactDuplicate=digest in seen, identicalFileCount=copies[digest])
+            if digest:
+                seen.add(digest)
         picks = rank_products(rows)
         successful = [item for item in rows if item['status'] == 'ok']
         errors = [item for item in rows if item['status'] != 'ok']
@@ -324,6 +344,7 @@ async def main() -> None:
             'keptCount': sum(i['verdict'] == 'keep' for i in successful),
             'reviewCount': sum(i['verdict'] == 'review' for i in successful),
             'rejectedCount': sum(i['verdict'] == 'reject' for i in successful),
+            'exactDuplicateCount': sum(row['isExactDuplicate'] for row in rows),
             'duplicateGroupsCount': duplicate_count,
             'averageOverallScore': round(sum(i['overallScore'] for i in successful) / count, 1) if count else None,
             'keepUrls': urls('keep'),
@@ -343,6 +364,7 @@ async def main() -> None:
             'reportKey': 'REPORT.html' if report else None,
         }
         await Actor.set_value('SUMMARY', summary)
+        await Actor.set_value('OUTPUT', summary)
         if report:
             html = build_html_report(published, summary, thumbnails=thumbnails,
                                      default_lang=data.get('reportLanguage', 'en'))

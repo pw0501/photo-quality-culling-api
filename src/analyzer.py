@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import math
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from PIL import ExifTags, Image, ImageFilter, ImageOps
+from PIL import ExifTags, Image, ImageDraw, ImageFilter, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 100_000_000  # Prevent decompression bombs (~100MP max)
 
@@ -27,6 +28,19 @@ class AuditConfig:
     duplicate_threshold: int = 8
     include_gps: bool = False
     sharpness_min: float = 0
+    min_exposure_score: float = 0
+    max_noise: float = 45
+    min_white_pct: float = 85
+    white_rgb: int = 240
+    min_fill_pct: float = 0
+
+    def __post_init__(self) -> None:
+        for value in (self.sharpness_min, self.min_exposure_score, self.max_noise,
+                      self.min_white_pct, self.min_fill_pct):
+            if not 0 <= value <= 100:
+                raise ValueError('Quality thresholds must be between 0 and 100.')
+        if not 200 <= self.white_rgb <= 255:
+            raise ValueError('whiteMinRgb must be between 200 and 255.')
 
     @property
     def effective_min_width(self) -> int:
@@ -323,18 +337,17 @@ def _compute_saliency_and_focus(
 
 
 def _compute_exposure_and_histogram(
-    rgb_arr: np.ndarray, gray_arr: np.ndarray, *, white_backdrop: bool = False,
+    rgb_arr: np.ndarray, gray_arr: np.ndarray, *, foreground: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Evaluate brightness, contrast, dynamic range, clipping, and 24-bin RGB/Luma histogram."""
     g = gray_arr.astype(np.float32)
     # A white backdrop is intentional. Keep a full-frame histogram for the preview,
     # but meter non-white pixels when the border suggests a studio background.
     scope = 'frame'
-    if white_backdrop:
-        foreground = np.min(rgb_arr, axis=2) < 240
-        if foreground.mean() >= 0.03:
+    if foreground is not None:
+        if 0.03 <= foreground.mean() <= 0.97:
             g = g[foreground]
-            scope = 'non_white_pixels'
+            scope = 'estimated_subject'
         else:
             scope = 'uncertain'
     mean_b = float(np.mean(g))
@@ -735,7 +748,40 @@ def _compute_resolution_score(width: int, height: int, config: AuditConfig) -> f
     return round(max(10.0, min(100.0, base)), 1)
 
 
-def _compute_white_background(rgb_arr: np.ndarray) -> tuple[float, bool]:
+def _subject_mask(rgb: np.ndarray) -> np.ndarray:
+    """Remove only light pixels connected to the outside, retaining enclosed whites."""
+    h, w = rgb.shape[:2]
+    small = Image.fromarray(rgb)
+    small.thumbnail((256, 256), Image.Resampling.BOX)
+    pixels = np.asarray(small)
+    edges = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]))
+    # Adapt to light grey backgrounds without relaxing the separate border QA rule.
+    floor = max(210, int(np.median(edges.min(axis=1))) - 15)
+    light = (pixels.min(axis=2) >= floor) & (np.ptp(pixels, axis=2) <= 22)
+    padded = ImageOps.expand(Image.fromarray(light.astype(np.uint8)), border=1, fill=1)
+    ImageDraw.floodfill(padded, (0, 0), 2)
+    subject = Image.fromarray((np.asarray(padded)[1:-1, 1:-1] != 2).astype(np.uint8))
+    return np.asarray(subject.resize((w, h), Image.Resampling.NEAREST), dtype=bool)
+
+
+def _measure_product(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
+    mask = _subject_mask(rgb)
+    h, w = mask.shape
+    # Ignore isolated edge specks when locating the bounding rectangle.
+    ys = np.flatnonzero(mask.sum(axis=1) >= max(1, w * 0.005))
+    xs = np.flatnonzero(mask.sum(axis=0) >= max(1, h * 0.005))
+    area = float(mask.mean())
+    metrics = {'subjectAreaPct': None, 'subjectBoxPct': None, 'productFillPct': None}
+    if len(xs) and len(ys) and 0.03 <= area <= 0.97:
+        width = float(xs[-1] - xs[0] + 1) / w
+        height = float(ys[-1] - ys[0] + 1) / h
+        metrics.update(subjectAreaPct=round(area * 100, 2),
+                       subjectBoxPct=round(width * height * 100, 2),
+                       productFillPct=round(max(width, height) * 100, 2))
+    return mask, metrics
+
+
+def _compute_white_background(rgb_arr: np.ndarray, config: AuditConfig) -> tuple[float, bool]:
     h, w, _ = rgb_arr.shape
     bh = max(1, int(h * 0.05))
     bw = max(1, int(w * 0.05))
@@ -746,9 +792,9 @@ def _compute_white_background(rgb_arr: np.ndarray) -> tuple[float, bool]:
     right = rgb_arr[bh : h - bh, w - bw :, :].reshape(-1, 3)
     border = np.concatenate([top, bottom, left, right], axis=0)
 
-    is_near_white = (border[:, 0] >= 240) & (border[:, 1] >= 240) & (border[:, 2] >= 240)
+    is_near_white = border.min(axis=1) >= config.white_rgb
     pct = round(float(np.mean(is_near_white) * 100.0), 1)
-    return pct, pct >= 85.0
+    return pct, pct >= config.min_white_pct
 
 
 def _compute_dhash(gray_img: Image.Image) -> str:
@@ -904,7 +950,7 @@ def _build_recommendations(
 
     if 'non_white_background' in issues:
         tips.append(
-            f'Outer frame is {white_bg_pct}% near white (border target >= 85%). '
+            f'Outer frame is {white_bg_pct}% near white (border target >= {config.min_white_pct:g}%). '
             'Mask subject and fill pure #FFFFFF backdrop for marketplace compliance.'
         )
 
@@ -937,6 +983,9 @@ def analyze_image_bytes(
         exif_data, shutter_sec = _extract_exif(raw_img, config.include_gps)
         img = ImageOps.exif_transpose(raw_img)
         width, height = img.size
+        if 'A' in img.getbands() or 'transparency' in img.info:
+            rgba = img.convert('RGBA')
+            img = Image.alpha_composite(Image.new('RGBA', img.size, 'white'), rgba)
         rgb_img = img.convert('RGB')
 
     megapixels = round((width * height) / 1_000_000.0, 2)
@@ -957,9 +1006,15 @@ def analyze_image_bytes(
     sharpness_score = focus['sharpnessScore']
     composition_score = focus['compositionScore']
 
-    white_bg_pct, is_white_bg = _compute_white_background(analysis_rgb_arr)
+    white_bg_pct, is_white_bg = _compute_white_background(analysis_rgb_arr, config)
+    foreground = None
+    metrics = {'subjectAreaPct': None, 'subjectBoxPct': None, 'productFillPct': None}
+    if config.mode == 'ecommerce' or config.min_fill_pct:
+        foreground, metrics = _measure_product(analysis_rgb_arr)
+        if metrics['productFillPct'] is None and not is_white_bg:
+            foreground = None
     exposure = _compute_exposure_and_histogram(
-        analysis_rgb_arr, analysis_gray_arr, white_backdrop=config.mode == 'ecommerce' and is_white_bg,
+        analysis_rgb_arr, analysis_gray_arr, foreground=foreground,
     )
     noise_level = _compute_noise(analysis_gray_img, analysis_gray_arr)
     noise_score = round(max(0.0, 100.0 - noise_level), 1)
@@ -981,7 +1036,11 @@ def analyze_image_bytes(
     if exposure['exposureStatus'] != 'well_exposed':
         issues.append(exposure['exposureStatus'])
 
-    if noise_level > 45.0:
+    if exposure['exposureScore'] < config.min_exposure_score:
+        issues.append('low_exposure_score')
+    if config.min_fill_pct and (metrics['productFillPct'] or 0) < config.min_fill_pct:
+        issues.append('insufficient_product_fill')
+    if noise_level > config.max_noise:
         issues.append('high_noise')
 
     min_w = config.effective_min_width
@@ -1066,7 +1125,14 @@ def analyze_image_bytes(
         shutter_sec=shutter_sec,
     )
 
+    if 'insufficient_product_fill' in issues:
+        recommendations.append('Check subject size or crop more tightly before publishing.')
+    if 'low_exposure_score' in issues:
+        recommendations.append('Check the exposure against the configured minimum.')
     result: dict[str, Any] = {
+        **metrics,
+        'sha256': hashlib.sha256(image_bytes).hexdigest(),
+        'minWhiteBackgroundPct': config.min_white_pct,
         'url': url,
         'status': 'ok',
         'verdict': verdict,

@@ -165,3 +165,44 @@ def test_output_schema_and_input_defaults():
     args = json.loads((root / actor['input']).read_text(encoding='utf8'))['properties']
     assert not args['includeGps']['default']
     assert args['duplicateThreshold']['minimum'] == 0
+
+
+def test_exact_bytes_independent_of_variant_and_visual_matching(execute):
+    run = execute({'detectDuplicates': False, 'products': [
+        {'sku': 'A', 'imageUrl': 'https://one/0'},
+        {'sku': 'B', 'imageUrls': ['https://two/0', 'https://two/1']},
+    ]})
+    assert [r['isExactDuplicate'] for r in run.rows] == [False, True, False]
+    assert [r['identicalFileCount'] for r in run.rows] == [2, 2, 1]
+    assert run.rows[0]['sha256'] == run.rows[1]['sha256']
+    assert run.store['OUTPUT']['exactDuplicateCount'] == 1
+    assert run.rows[1]['verdict'] == 'keep'
+
+
+def workbook_bytes(url):
+    from openpyxl import Workbook
+    buffer = io.BytesIO()
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(['sku', 'imageUrl', 'variantId'])
+    sheet.append(['001', url, 0])
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_excel_upload(monkeypatch, execute, photos):
+    async def download(client, url, **kwargs):
+        if url.endswith('.xlsx'):
+            assert kwargs['max_bytes'] == 5 * 1024 * 1024
+            return workbook_bytes('https://test/0')
+        return photos[0]
+    monkeypatch.setattr(main, '_download_bytes', download)
+    run = execute({'productWorkbook': 'https://test/a.xlsx', 'imageUrls': ['example']})
+    assert len(run.events) == 1
+    row = run.store['SUMMARY']['products'][0]
+    assert (row['sku'], row['variantId'], row['suggestedMainUrl']) == ('001', '0', 'https://test/0')
+
+
+def test_excel_formula_refused():
+    with pytest.raises(ValueError, match='plain values'):
+        catalog.excel_products(workbook_bytes('=1+2'))

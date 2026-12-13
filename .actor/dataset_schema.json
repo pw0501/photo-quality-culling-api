@@ -25,7 +25,13 @@
                     "issues",
                     "duplicateGroupId",
                     "isBestInGroup",
-                    "error"
+                    "error",
+                    "productFillPct",
+                    "subjectAreaPct",
+                    "subjectBoxPct",
+                    "isExactDuplicate",
+                    "identicalFileCount",
+                    "sha256"
                 ]
             },
             "display": {
@@ -109,6 +115,30 @@
                     },
                     "sourceType": {
                         "label": "Source",
+                        "format": "text"
+                    },
+                    "productFillPct": {
+                        "label": "Product span %",
+                        "format": "number"
+                    },
+                    "subjectAreaPct": {
+                        "label": "Subject pixels %",
+                        "format": "number"
+                    },
+                    "subjectBoxPct": {
+                        "label": "Subject box %",
+                        "format": "number"
+                    },
+                    "isExactDuplicate": {
+                        "label": "Exact copy",
+                        "format": "boolean"
+                    },
+                    "identicalFileCount": {
+                        "label": "Identical files",
+                        "format": "number"
+                    },
+                    "sha256": {
+                        "label": "File SHA-256",
                         "format": "text"
                     }
                 }
