@@ -102,6 +102,9 @@ def test_responsive_report(tmp_path):
         check(!first.querySelector('.analysis').hidden, 'one expanded');
         pick('#detailsToggle').click();
         check(!pick('.analysis[hidden]'), 'all expanded');
+        check(pick('.photo-details table').rows.length>=2, 'region table');
+        check(pick('.photo-details td').textContent.endsWith('%'), 'exposure percent');
+        check(pick('#matched').textContent.includes('4 / 4'), 'initial count');
         for (const [w,h] of [[320,640],[390,844],[844,390],[768,1024],[1024,768],[1280,800],[2048,1152],[2560,1440]]) {
           frame.width = w; frame.height = h;
           void frame.offsetWidth;
@@ -154,6 +157,10 @@ def test_responsive_report(tmp_path):
         check(!pick('.analysis:not([hidden])'), 'collapse all');
         pick('[data-filter="error"]').click();
         check(!pick('#empty').hidden, 'zero matches');
+        check(!pick('#clearFilters').hidden && pick('#matched').textContent.includes('0 / 4'), 'clear action');
+        pick('#clearFilters').click();
+        check(pick('#empty').hidden && pick('#clearFilters').hidden, 'clear filters');
+        check(d.querySelectorAll('.card').length===4, 'reset results');
         document.body.textContent=failures.size ? 'failed '+[...failures].slice(0,8).join('; ') : 'layout-ok';
       } catch(e) {document.body.textContent='failed '+e.message;}
     };

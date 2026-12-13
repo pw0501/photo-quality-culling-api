@@ -29,7 +29,25 @@ function correction(it, t) {
   if (Math.abs(a) <= .5) return t[12]+' · '+Math.abs(a)+'°';
   return t[17]+' '+t[a>0 ? 26 : 27]+' '+Math.abs(a)+'°';
 }
+const reviewText = {
+  en: ['Area','Highlights','Shadows','Clear filters','Matched','Level','RGB clipping'],
+  'zh-TW': ['區域','高光','暗位','清除篩選','符合條件','水平','色彩溢出'],
+  'zh-CN': ['区域','高光','暗部','清除筛选','符合条件','水平','色彩溢出'],
+  ja: ['領域','明部','暗部','絞り込みを解除','該当','水平','色飽和']
+};
+const clearFilters = document.getElementById('clearFilters');
+clearFilters.onclick = () => {
+  document.getElementById('searchInput').value = '';
+  warningFilter.value = '';
+  const all = document.querySelector('[data-filter="all"]');
+  all.click();
+  all.focus();
+};
 function renderDiagnostics() {
+  const copy = reviewText[currentLang] || reviewText.en;
+  clearFilters.textContent = copy[3];
+  clearFilters.hidden = !warningFilter.value && !document.getElementById('searchInput').value && activeFilter==='all';
+  document.getElementById('matched').textContent = copy[4]+'  '+matches.length+' / '+cards.length;
   const t = labels(), value = warningFilter.value;
   warningFilter.replaceChildren(...warningKeys.map((key,i) => new Option(t[i],key)));
   warningFilter.value = value;
@@ -39,16 +57,40 @@ function renderDiagnostics() {
     if (it.frameHighlightPct == null) return;
     const alerts = flags(it).map(k => t[warningKeys.indexOf(k)] + (k==='tilt' ? ' '+it.tiltDegrees+'°' : ''));
     card.querySelector('.photo-alert').textContent = alerts.length ? t[24]+' · '+alerts.join(' / ') : '';
-    const details = [correction(it,t)];
-    const region = (name,h,s) => details.push(name+'   ☀ '+h+'%   ◐ '+s+'%');
+    const panel = card.querySelector('.photo-details');
+    const table = document.createElement('table');
+    const head = table.createTHead().insertRow();
+    for (const name of copy.slice(0,3)) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = name;
+      head.append(th);
+    }
+    const body = table.createTBody();
+    const region = (name,h,s) => {
+      const row = body.insertRow();
+      const label = document.createElement('th');
+      label.scope = 'row';
+      label.textContent = name;
+      row.append(label);
+      for (const n of [h,s]) row.insertCell().textContent = Number.isFinite(n) ? n.toFixed(2)+'%' : '—';
+    };
     region(t[18],it.frameHighlightPct,it.frameShadowPct);
     [it.subjectExposure,it.backgroundExposure].forEach((r,i) => {
       if (r) region(t[19+i],r.highlights,r.shadows);
     });
-    if (it.rgbClipPct) details.push('R / G / B   '+it.rgbClipPct.join('% / ')+'%');
-    if (it.thirdsDistancePct!=null) details.push(t[21]+' '+it.thirdsDistancePct+'%');
-    if (it.headroomPct!=null) details.push(t[22]+' '+it.headroomPct+'%');
-    card.querySelector('.photo-details').textContent = details.join('\n');
+    const list = document.createElement('dl');
+    const pair = (label,value) => {
+      const term = document.createElement('dt'), data = document.createElement('dd');
+      term.textContent = label;
+      data.textContent = value;
+      list.append(term,data);
+    };
+    pair(copy[5],correction(it,t));
+    if (it.rgbClipPct) pair(copy[6],it.rgbClipPct.map((v,i)=>'RGB'[i]+' '+v+'%').join(' · '));
+    if (it.thirdsDistancePct!=null) pair(t[21],it.thirdsDistancePct+'%');
+    if (it.headroomPct!=null) pair(t[22],it.headroomPct+'%');
+    panel.replaceChildren(table,list);
   });
 }
 warningFilter.onchange = refreshVisibility;

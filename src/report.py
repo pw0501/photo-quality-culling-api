@@ -591,6 +591,10 @@ def build_html_report(
       </div>
     </div>
     <div id="empty" data-i18n="emptyLabel" hidden></div>
+    <div class="result-strip">
+      <output id="matched" aria-live="polite"></output>
+      <button id="clearFilters" hidden></button>
+    </div>
     <main class="grid" id="cardGrid"></main>
     <nav id="bottomPager" aria-label="Pages" hidden>
       <button id="backTop" aria-label="Back to top">↑</button>
