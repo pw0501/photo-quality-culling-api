@@ -31,7 +31,10 @@
                     "subjectBoxPct",
                     "isExactDuplicate",
                     "identicalFileCount",
-                    "sha256"
+                    "sha256",
+                    "complianceStatus",
+                    "complianceIssues",
+                    "qualityIssues"
                 ]
             },
             "display": {
@@ -139,6 +142,10 @@
                     },
                     "sha256": {
                         "label": "File SHA-256",
+                        "format": "text"
+                    },
+                    "complianceStatus": {
+                        "label": "Listing checks",
                         "format": "text"
                     }
                 }

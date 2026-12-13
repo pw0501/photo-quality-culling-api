@@ -2,9 +2,9 @@
 
 Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-## Try it · v1.2.1
+## Try it · v1.3
 
-This patch fixes validation of the three Apify output links. Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.2` and the Console assigns a separate build number.
+Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.3` and the Console assigns a separate build number.
 
 Leave `imageUrls` set to `["example"]` to run four synthetic photos. Open **Image decisions** for per-photo scores or **Visual report** for previews. The sample incurs no image analysis events. The Actor ignores the example marker when you supply real images. Empty API input fails with a message.
 
@@ -65,14 +65,29 @@ Inputs are combined. Avoid sending the same image through multiple inputs. Each 
 
 1. Download the raw [workflow JSON](https://github.com/pw0501/photo-quality-culling-api/blob/main/workflows/photo-review.json) and choose **Import from File** in n8n.
 2. Replace the sample row with your own data or connect a feed returning the same fields. The manual workflow blocks the placeholder and accepts up to 50 photos per batch.
-3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.2.1. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
+3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.3. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
 4. Start with a small batch you are willing to pay for. The synchronous endpoint reads `OUTPUT`, a copy of `SUMMARY`. Partial and demo results stop the workflow. Download the CSV from the final node and review candidates before publishing. On timeout check the run in Apify before retrying to avoid duplicate charges.
 
 ## Interpret the checks
 
-| Mode | Default blur threshold | Default minimum width × height |
+In v1.3, a colored border is informational by default. The blue label has no penalty. Green indicates passed checks, amber marks items to review and red highlights focus, exposure or file errors. Quality scores retain a continuous resolution component. Listing rules never subtract points. A failed rule sends an otherwise eligible image to review. Check `complianceStatus`, `complianceIssues` and `qualityIssues` in each successful Dataset row.
+
+The input form offers three independent switches. For a catalog requiring all three checks, include the following fields alongside your sources.
+
+```json
+{
+  "requireWhiteBackground": true,
+  "requireMinimumResolution": true,
+  "requireProductFill": true,
+  "minProductFillPct": 75
+}
+```
+
+For API compatibility, omitting the dimensions switch still enforces positive width or height limits and strict mode dimensions. Omitting the fill switch honors a positive span threshold. Explicit false disables the corresponding requirement. Enable the white switch explicitly when migrating from v1.2.
+
+| Mode | Default blur threshold | Dimensions when enabled |
 | --- | --- | --- |
-| general (default) | 36 | none |
+| general (default) | 36 | 1000 × 1000 |
 | ecommerce | 42 | 1000 × 1000 |
 | strict | 48 | 1920 × 1080 |
 
@@ -81,7 +96,7 @@ Use positive `minSharpness`, `minWidth` and `minHeight` to override preset defau
 In ecommerce mode the outer 5% of the frame is checked for near-white pixels. By default at least 85% (`minWhiteBackgroundPct`) must have all RGB channels at or above 240 (`whiteMinRgb`). The subject estimate separates light background connected to the edges from the foreground, retaining enclosed white details. Check `exposureScope` for estimated subject, frame or uncertain exposure. Histograms always cover the frame.
 
 - `subjectAreaPct` estimates foreground pixel coverage. `subjectBoxPct` measures the bounding rectangle as a percentage of frame area.
-- `productFillPct` is the larger of relative width and relative height. A box 80% wide and 50% tall gives 80% fill and 40% box area. Set `minProductFillPct` above 0 to flag small or unavailable estimates. The default 0 disables this extra check.
+- `productFillPct` is the larger of relative width and relative height. A box 80% wide and 50% tall gives 80% fill and 40% box area. Set `minProductFillPct` above 0 to flag small or unavailable estimates. When enabled, zero selects 75%.
 - Pale subjects, shadows, crops and busy backgrounds can distort these estimates. Inspect uncertain results manually. These heuristics cannot guarantee marketplace approval.
 
 Identical file bytes share a `sha256` across the run, even across SKUs. `identicalFileCount` includes the first copy. Later occurrences have `isExactDuplicate: true` and contribute to `SUMMARY.exactDuplicateCount`. This does not delete files or change billing. Re-encoding can change the hash.
@@ -90,9 +105,13 @@ Near duplicates use a 64-bit grayscale dHash plus color checks within each SKU a
 
 The optional report includes pages of 12, 24 or 48 cards with up to 1,000 embedded previews per run, color analysis, editing suggestions and English, Traditional Chinese, Simplified Chinese and Japanese controls. Search and sorting cover all pages. The standalone file still includes the entire batch. Set `generateReport: false` to skip thumbnails and HTML. The report link is only available for runs that generate it. GPS extraction is off unless `includeGps` is true. Treat output URLs, previews and EXIF as private.
 
+## Upload troubleshooting
+
+Use the upload picker for private Apify files. The Actor uses the run token only for direct HTTPS Apify record uploads, including workbooks. If access is denied, check the storage permissions and reselect the file. Keep private images private. An all-error batch fails after saving diagnostics. Mixed batches can complete with errors. Check `errorCount`, `partial` and `analyzedCount`. Only successfully analyzed photos enter the verdict percentages. No analyses means N/A.
+
 ## Limits and billing
 
-- Up to 1,000 source URLs and 1,000 processed image rows per run. Each download is limited to 200 MiB, each image to 50 MiB and each archive to 500 supported images totaling at most 512 MiB expanded. Use `maxConcurrency: 1` for large files.
+- Up to 1,000 source URLs and 1,000 processed image rows per run. Downloads stream to temporary disk. Set `maxDownloadMiB` from 1 to 2048 (default 2048). Allow enough disk and time for your batch. Each image is capped at 50 MiB. Use ordinary ZIP with up to 1,000 supported photos totaling at most 3 GiB expanded, at most 4,096 entries and a 4 MiB directory. ZIP64 and encrypted files are unsupported. Watch the log for remaining image counts. Use `maxConcurrency: 1` for large files.
 - With pay-per-event pricing, `image-analyzed` applies to successfully analyzed photos, including rejected photos and duplicates. Failed downloads, unreadable files and the built-in demo incur no image events. A separate start fee may apply. Check the Pricing tab before running.
 - Before publishing, configure `image-analyzed` and disable automatic `apify-default-dataset-item` billing. The Actor stops on conflicting paid row pricing. Validate the default build, sample output, spending limit and event receipts in Apify Console.
 - For local testing use Python 3.12. Run `python -m pip install -r requirements.txt pytest`, then `python -m pytest -q`. To smoke-test the Actor, save `{"imageUrls":["example"]}` to `storage/key_value_stores/default/INPUT.json` and run `python -m src`.

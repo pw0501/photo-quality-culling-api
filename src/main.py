@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 import io
+import struct
+from contextlib import ExitStack
 import os
 import zipfile
 from typing import Any
@@ -15,30 +17,12 @@ from apify import Actor
 
 from .analyzer import AuditConfig, analyze_image_bytes, annotate_duplicate_groups
 from .catalog import Source, excel_products, input_sources, rank_products
+from .download import MIB, describe_error, download as _download_bytes
 from .report import build_html_report
 
-MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024  # 200 MB cap (supports batch .zip archives)
 MAX_SINGLE_IMAGE_BYTES = 50 * 1024 * 1024  # 50 MB cap per image
 SUPPORTED_IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp'}
 CHARGE_EVENT_NAME = 'image-analyzed'
-
-
-async def _download_bytes(client: httpx.AsyncClient, url: str, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
-    """Download bytes from a URL with streaming size protection."""
-    async with client.stream('GET', url, follow_redirects=True) as resp:
-        resp.raise_for_status()
-        content_length = resp.headers.get('content-length')
-        if content_length and int(content_length) > max_bytes:
-            raise ValueError(f'File exceeds maximum size limit ({max_bytes // (1024 * 1024)} MB).')
-
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in resp.aiter_bytes():
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError(f'File exceeds maximum size limit ({max_bytes // (1024 * 1024)} MB).')
-            chunks.append(chunk)
-        return b''.join(chunks)
 
 
 def _display_name_from_url(url: str) -> str:
@@ -57,10 +41,26 @@ def _is_zip_payload(url: str, data: bytes) -> bool:
     return path.endswith('.zip')
 
 
-MAX_ZIP_BYTES = 512 * 1024 * 1024
-MAX_ZIP_IMAGES = 500
+MAX_ZIP_BYTES = 3072 * MIB
+MAX_ZIP_IMAGES = 1000
 MAX_IMAGES = 1000
 MAX_PREVIEWS = MAX_IMAGES
+
+
+def _open_archive(stream):
+    # Bound metadata before ZipFile allocates its member index. Ordinary ZIP only.
+    stream.seek(0, 2)
+    end = stream.tell()
+    stream.seek(max(0, end - 65557))
+    tail = stream.read()
+    offset = tail.rfind(b'PK\x05\x06')
+    if offset < 0 or len(tail) - offset < 22:
+        raise zipfile.BadZipFile()
+    entries, directory = struct.unpack_from('<HI', tail, offset + 10)
+    if entries > 4096 or directory > 4 * MIB or tail[max(0, offset-20):offset-16] == b'PK\x06\x07':
+        raise ValueError('ZIP index too large or ZIP64 / ZIP 目錄過大或使用 ZIP64，請分拆')
+    stream.seek(0)
+    return zipfile.ZipFile(stream)
 
 
 def _zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
@@ -75,10 +75,10 @@ def _zip_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             continue
         total += info.file_size
         if total > MAX_ZIP_BYTES or len(members) >= MAX_ZIP_IMAGES:
-            raise ValueError('ZIP exceeds 500 images or 512 MiB of expanded image files.')
+            raise ValueError('ZIP exceeds 1,000 images or 3 GiB expanded / 解壓超出上限，請分拆')
         members.append(info)
     if not members:
-        raise ValueError('ZIP contained no supported images.')
+        raise ValueError('ZIP contained no supported images / 無支援圖片，請使用 JPEG、PNG、WebP、TIFF 或 BMP')
     return members
 
 
@@ -165,7 +165,7 @@ def _image_budget(demo: bool) -> int | None:
     return manager.calculate_max_event_charge_count_within_limit(CHARGE_EVENT_NAME)
 
 
-async def _process_source(source: Source, raw: bytes | Exception, config: AuditConfig,
+async def _process_source(source: Source, raw: Any, config: AuditConfig,
                           limit: int, previews: int, row_limit: int) -> tuple[list[dict], dict, int]:
     """Read ZIP entries one at a time. Return rows, thumbnails and known skipped entries."""
     label = _display_name_from_url(source.url) if source.upload else source.url
@@ -186,11 +186,15 @@ async def _process_source(source: Source, raw: bytes | Exception, config: AuditC
     try:
         if isinstance(raw, Exception):
             raise raw
-        if _is_zip_payload(source.url, raw):
+        stream = io.BytesIO(raw) if isinstance(raw, bytes) else raw
+        prefix = stream.read(4)
+        stream.seek(0)
+        if _is_zip_payload(source.url, prefix):
             if source.sku:
                 raise ValueError('Product rows require individual image URLs, not ZIP archives.')
-            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            with _open_archive(stream) as archive:
                 members = _zip_members(archive)
+                Actor.log.info('ZIP: %d images queued / 待處理', len(members))
                 successes = 0
                 for member in members:
                     if successes >= limit or len(rows) >= row_limit:
@@ -198,19 +202,24 @@ async def _process_source(source: Source, raw: bytes | Exception, config: AuditC
                     name = f'{label}/{member.filename}'
                     try:
                         if member.file_size > MAX_SINGLE_IMAGE_BYTES:
-                            raise ValueError('ZIP image exceeds the 50 MiB limit.')
+                            raise ValueError('ZIP image exceeds 50 MiB / 單張圖片過大')
                         img = await asyncio.to_thread(archive.read, member)
-                        item = await analyze(name, img)
+                        try:
+                            item = await analyze(name, img)
+                        finally:
+                            del img
                     except Exception as exc:
-                        item = _make_error_item(name, str(exc))
+                        item = _make_error_item(name, describe_error(exc))
                     item['archivePath'] = member.filename
                     rows.append(item)
                     successes += item['status'] == 'ok'
+                    if len(rows) % 10 == 0 or len(rows) == len(members):
+                        Actor.log.info('ZIP: %d/%d processed, %d remaining / 剩餘', len(rows), len(members), len(members) - len(rows))
                 skipped = len(members) - len(rows)
         else:
-            rows.append(await analyze(label, raw))
+            rows.append(await analyze(label, stream.read(MAX_SINGLE_IMAGE_BYTES + 1)))
     except Exception as exc:
-        rows.append(_make_error_item(label, str(exc)))
+        rows.append(_make_error_item(label, describe_error(exc)))
     for row in rows:
         kind = ('demo' if source.sample is not None else 'archive' if 'archivePath' in row
                 else 'upload' if source.upload else 'url')
@@ -226,9 +235,12 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
     concurrency = max(1, min(20, int(data.get('maxConcurrency', 4))))
     timeout = max(5, min(120, int(data.get('requestTimeoutSecs', 30))))
     previews = MAX_PREVIEWS if data.get('generateReport', True) else 0
+    download_limit = int(data.get('maxDownloadMiB', 2048))
+    if not 1 <= download_limit <= 2048:
+        raise ValueError('maxDownloadMiB must be between 1 and 2048')
     position = skipped = successes = 0
     remaining = MAX_IMAGES
-    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.2'}) as client:
+    async with httpx.AsyncClient(timeout=timeout, headers={'User-Agent': 'PhotoQualityCullingAPI/1.3'}) as client:
         while position < len(sources) and remaining:
             allowance = remaining if budget is None else min(remaining, budget - successes)
             if allowance <= 0:
@@ -236,32 +248,39 @@ async def _collect(sources: list[Source], config: AuditConfig, data: dict, budge
             batch = sources[position:position + min(concurrency, allowance)]
             # Keep large archives out of concurrent download batches when identified upfront.
             for idx, candidate in enumerate(batch):
-                if urlparse(candidate.url).path.lower().endswith('.zip'):
+                if candidate.upload or urlparse(candidate.url).path.lower().endswith('.zip'):
                     batch = batch[:max(1, idx)]
                     break
             # Direct URL downloads can return archives even without .zip suffixes.
             # Fetch a batch concurrently, then process archives against the live allowance.
             async def fetch(source: Source):
                 try:
-                    return source.sample if source.sample is not None else await _download_bytes(client, source.url)
+                    if source.sample is not None:
+                        return source.sample
+                    result = await _download_bytes(client, source.url, max_bytes=download_limit * MIB,
+                                                   upload=source.upload)
+                    if hasattr(result, 'close'):
+                        stack.callback(result.close)
+                    return result
                 except Exception as exc:
                     return exc
 
-            downloads = await asyncio.gather(*(fetch(s) for s in batch))
-            for source, raw in zip(batch, downloads):
-                allowance = remaining if budget is None else min(remaining, budget - successes)
-                if allowance <= 0:
-                    break
-                rows, images, omitted = await _process_source(
-                    source, raw, config, allowance, previews - len(thumbs), remaining,
-                )
-                results.extend(rows)
-                thumbs.update(images)
-                skipped += omitted
-                successes += sum(i['status'] == 'ok' for i in rows)
-                remaining -= len(rows)
-                position += 1
-            del downloads, raw
+            with ExitStack() as stack:
+                downloads = await asyncio.gather(*(fetch(s) for s in batch))
+                for source, raw in zip(batch, downloads):
+                    allowance = remaining if budget is None else min(remaining, budget - successes)
+                    if allowance <= 0:
+                        break
+                    rows, images, omitted = await _process_source(
+                        source, raw, config, allowance, previews - len(thumbs), remaining,
+                    )
+                    results.extend(rows)
+                    thumbs.update(images)
+                    skipped += omitted
+                    successes += sum(i['status'] == 'ok' for i in rows)
+                    remaining -= len(rows)
+                    position += 1
+                del downloads, raw
     return results, thumbs, skipped, len(sources) - position
 
 
@@ -271,7 +290,10 @@ async def main() -> None:
         workbook = data.get('productWorkbook')
         if workbook:
             async with httpx.AsyncClient(timeout=30) as client:
-                raw = await _download_bytes(client, workbook, max_bytes=5 * 1024 * 1024)
+                try:
+                    raw = await _download_bytes(client, workbook, max_bytes=5 * MIB, upload=True, workbook=True)
+                except Exception as exc:
+                    raise ValueError(describe_error(exc)) from None
             products = await asyncio.to_thread(excel_products, raw)
             data = {**data, 'products': [*(data.get('products') or []), *products]}
         sources = await input_sources(data)
@@ -292,7 +314,11 @@ async def main() -> None:
             min_white_pct=float(data.get('minWhiteBackgroundPct', 85)),
             white_rgb=int(data.get('whiteMinRgb', 240)),
             max_noise=float(data.get('maxNoiseLevel', 45)),
-            min_fill_pct=float(data.get('minProductFillPct', 0)),
+            require_white=data.get('requireWhiteBackground', False),
+            require_resolution=data.get('requireMinimumResolution',
+                                        mode == 'strict' or bool(data.get('minWidth') or data.get('minHeight'))),
+            min_fill_pct=(float(data.get('minProductFillPct') or 75)
+                          if data.get('requireProductFill', bool(data.get('minProductFillPct'))) else 0),
             sharpness_min=float(data.get('minSharpness', 0)),
         )
         rows, thumbnails, skipped, pending = await _collect(sources, config, data, budget)
@@ -330,7 +356,7 @@ async def main() -> None:
         partial = bool(skipped or pending)
         report = data.get('generateReport', True)
         summary = {
-            'releaseVersion': '1.2.1',
+            'releaseVersion': '1.3',
             'mode': config.mode,
             'demo': demo,
             'totalRequested': len(rows) + skipped + pending,
@@ -370,5 +396,7 @@ async def main() -> None:
             html = build_html_report(published, summary, thumbnails=thumbnails,
                                      default_lang=data.get('reportLanguage', 'en'))
             await Actor.set_value('REPORT.html', html, content_type='text/html; charset=utf-8')
+        if errors and not successful:
+            raise RuntimeError('No images analyzed / 未能分析任何圖片。Check SUMMARY and Dataset. ' + errors[0]['error'])
         Actor.log.info('Analyzed %d images, %d errors, %d product groups, partial=%s.',
                        count, len(errors), len(picks), partial)
