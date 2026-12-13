@@ -3,7 +3,7 @@
     "name": "photo-quality-culling-api",
     "title": "Product Image QA & Best Photo Picker by SKU",
     "description": "Rank product photos by SKU and variant. Flag blur, exposure issues and near duplicates. Get a shortlist, manual review queue and optional visual report from URLs, ZIPs or product datasets.",
-    "version": "1.5",
+    "version": "1.6",
     "meta": {
         "templateId": "python-start"
     },

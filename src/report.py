@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import math
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -355,7 +356,7 @@ def build_html_report(
         issues_html = ''.join(
             f'<span class="issue-tag {"critical" if iss in critical else "advisory"}" data-issue="{html.escape(iss)}">{html.escape(iss.replace("_", " "))}</span>'
             for iss in issues_list
-        ) or '<span class="ok-tag" data-i18n="passedAll">✓ Passed all checks</span>'
+        ) or '<span class="ok-tag" data-i18n="passedAll">✓ Applicable service terms govern warranties and liability, including the Apify Standard Actor Contract where it applies. Mandatory rights remain unchanged. See the Actor README for storage and removal instructions.</span>'
 
         if item.get('backgroundInfo'):
             issues_html += '<span class="issue-tag info" data-issue="background_info">Background info</span>'
@@ -512,12 +513,15 @@ def build_html_report(
 
     # Release per-card strings and the metadata list before building the full report.
     del client_items
+    nonce = secrets.token_urlsafe(24)
     card_source = ''.join(cards_html)
     del cards_html
     return f"""<!DOCTYPE html>
 <html lang="{html.escape(default_lang)}">
 <head>
   <meta charset="utf-8" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Photo Quality &amp; Culling Studio Report</title>
   <style>{Path(__file__).with_name('studio.css').read_text(encoding='utf8')}</style>
@@ -564,6 +568,13 @@ def build_html_report(
         <button id="exportCsvBtn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span data-i18n="btnExportCsv"></span></button>
       </div>
     </header>
+    <details class="review-notice" id="reviewNotice">
+      <summary><span data-i18n="reviewWarning">Automated suggestions only. Back up originals and review before deleting.</span>
+        <span class="notice-more" data-i18n="noticeMore">Privacy &amp; terms</span></summary>
+      <p data-i18n="reviewLimits">Results may be inaccurate. Review before editing or publishing.</p>
+      <p data-i18n="reviewPrivacy">Keep this report and signed links private.</p>
+      <p data-i18n="reviewTerms">Applicable contract terms and mandatory legal rights are unchanged.</p>
+    </details>
     {partial_notice}
     <div class="toolbar">
       <nav class="filters" aria-label="Photo filters">
@@ -635,15 +646,20 @@ def build_html_report(
     <div class="lb-meta" id="lightboxMeta"></div>
   </div>
 
-  <script>
+  <script nonce="{nonce}">
     const REPORT_DATA = {client_payload};
 
     const I18N = {{
       'en': {{
+        reviewWarning: "Automated suggestions only. Back up originals and review before deleting.",
+        noticeMore: "Privacy & terms",
+        reviewLimits: "Scores can miss problems or flag good photos. Check the original before editing, publishing or making commercial decisions. A rejection never deletes a file.",
+        reviewPrivacy: "Only submit images you have the right to process. This file can contain previews, filenames, links and camera data for the entire batch, even when filtered. Anyone with the signed report link may be able to open it. Keep the file, links and exports private.",
+        reviewTerms: "Applicable service terms govern warranties and liability, including the Apify Standard Actor Contract where it applies. Mandatory rights remain unchanged. See the Actor README for storage and removal instructions.",
         title: 'Photo review', wide: 'Side by side', inputLabel: 'Inputs', doneLabel: 'Analyzed', errorLabel: 'Errors', fitLabel: 'Fill', showStats: 'Analysis', details: 'Details', emptyLabel: 'No matching photos', small: 'Compact', medium: 'Standard', large: 'Large',
         batchGrade: 'GRADE', modeLabel: 'MODE', distTitle: 'Batch Quality Distribution',
         btnCopyKeep: 'Copy keep list', btnExportCsv: 'Export CSV',
-        kpiTotal: 'Total Audited', kpiKeep: 'Keep (Publish)', kpiReview: 'Review', kpiReject: 'Reject (Cull)',
+        kpiTotal: 'Total Audited', kpiKeep: 'Keep candidate', kpiReview: 'Review', kpiReject: 'Reject (Cull)',
         kpiDup: 'Burst Clusters', kpiAvg: 'Avg Quality', dHashSub: '64-bit dHash',
         filterAll: 'All', filterKeep: 'Keep', filterReview: 'Review', filterReject: 'Reject', filterDup: 'Burst groups',
         searchPlaceholder: 'Search by filename, camera or issue', sortLabel: 'Sort by',
@@ -655,7 +671,7 @@ def build_html_report(
         specExp: 'Exposure', specClip: 'Hi / Lo Clip', specWhiteBg: 'White BG', specTone: 'WB / Tone',
         colSubject: 'Subject', colBackground: 'Background', colAccent: 'Accent', colOverall: 'Overall',
         wheelSubj: 'Subj', wheelBg: 'BG', wheelTgt: 'Grade', recipeLbl: 'LR Recipe:',
-        passedAll: '✓ Passed all checks', adviceTitle: 'Studio Diagnostics & Advice',
+        passedAll: '✓ Applicable service terms govern warranties and liability, including the Apify Standard Actor Contract where it applies. Mandatory rights remain unchanged. See the Actor README for storage and removal instructions.', adviceTitle: 'Studio Diagnostics & Advice',
         copiedToast: 'Copied to clipboard!',
         verdicts: {{ keep: '✓ KEEP', review: '⚠ REVIEW', reject: '✕ REJECT', error: 'ERROR' }},
         expMap: {{ well_exposed: 'Balanced overall', overexposed: 'Overexposed', underexposed: 'Underexposed', low_contrast: 'Flat Contrast' }},
@@ -713,15 +729,20 @@ def build_html_report(
           if (it.issues.includes('non_white_background')) tips.push(`🛍️ Border is ${{it.whiteBackgroundPct}}% near white (target >= ${{it.minWhiteBackgroundPct}}%). Mask subject onto #FFFFFF for marketplace QA.`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ Burst duplicate in ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '% match)' : ''}} — compare with ★ Best Shot before removing.`);
           if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
-          if (!tips.length) tips.push(`✅ Studio Keeper (Grade ${{it.qualityGrade || 'A'}}) — tack-sharp detail, balanced histogram, clean noise floor & rich color harmony.`);
+          if (!tips.length) tips.push("No issues flagged");
           return tips;
         }}
       }},
       'zh-TW': {{
+        reviewWarning: "評分僅供參考。請備份原相，刪除前逐張覆核。",
+        noticeMore: "私隱與免責聲明",
+        reviewLimits: "自動分析可能誤判或漏報。「淘汰」不會刪除檔案。修圖、發佈或作出商業決定前，請先檢查原相。",
+        reviewPrivacy: "只可提交有權處理的相片。即使已篩選，這份報告仍可能包含整批縮圖、檔名、網址及拍攝資料。取得簽名連結的人可能免登入開啟報告，請妥善保管檔案、連結和匯出資料。",
+        reviewTerms: "保證及責任限制按適用服務條款（包括適用時的 Apify 標準合約）處理，不影響法定權利。資料保留及移除方法見 Actor 使用說明。",
         title: '相片篩選與分析', wide: '橫排', inputLabel: '輸入', doneLabel: '已分析', errorLabel: '讀取失敗', fitLabel: '填滿相框', showStats: '全部分析', details: '詳細分析', emptyLabel: '沒有符合條件的相片', small: '緊密', medium: '標準', large: '大圖',
         batchGrade: '總評級', modeLabel: '模式', distTitle: '批次質素分佈比例',
         btnCopyKeep: '複製保留清單', btnExportCsv: '匯出 CSV',
-        kpiTotal: '審核總數', kpiKeep: '保留 (可發佈)', kpiReview: '待覆核', kpiReject: '淘汰 (篩走)',
+        kpiTotal: '審核總數', kpiKeep: '建議保留', kpiReview: '待覆核', kpiReject: '淘汰 (篩走)',
         kpiDup: '連拍重複組', kpiAvg: '平均質素分', dHashSub: '64-bit 感知哈希',
         filterAll: '全部', filterKeep: '保留', filterReview: '待覆核', filterReject: '淘汰', filterDup: '連拍組',
         searchPlaceholder: '搜尋檔名、相機或問題', sortLabel: '排序方式',
@@ -733,7 +754,7 @@ def build_html_report(
         specExp: '曝光狀態', specClip: '高光/暗部溢位', specWhiteBg: '純白底率', specTone: '色溫估計',
         colSubject: '主體顏色', colBackground: '背景顏色', colAccent: '點綴強調色', colOverall: '整體色調',
         wheelSubj: '主體', wheelBg: '背景', wheelTgt: '調色', recipeLbl: '修圖參數：',
-        passedAll: '✓ 通過全部專業檢測', adviceTitle: '智能診斷與修圖建議',
+        passedAll: '✓ 保證及責任限制按適用服務條款（包括適用時的 Apify 標準合約）處理，不影響法定權利。資料保留及移除方法見 Actor 使用說明。', adviceTitle: '智能診斷與修圖建議',
         copiedToast: '已複製到剪貼簿！',
         verdicts: {{ keep: '✓ 保留', review: '⚠ 待覆核', reject: '✕ 淘汰', error: '錯誤' }},
         expMap: {{ well_exposed: '整體曝光均衡', overexposed: '高光過曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
@@ -791,15 +812,20 @@ def build_html_report(
           if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框近白率僅 ${{it.whiteBackgroundPct}}%（所選要求 >= ${{it.minWhiteBackgroundPct}}%），建議去背並填滿 #FFFFFF 純白底。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連拍重複（組別 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——請與同組最佳相片比較後再決定。`);
           if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
-          if (!tips.length) tips.push(`✅ 專業級精選（評級 ${{it.qualityGrade || 'A'}}）——主體銳利、直方圖整體曝光均衡、純淨低噪且色彩層次立體。`);
+          if (!tips.length) tips.push("未偵測到問題");
           return tips;
         }}
       }},
       'zh-CN': {{
+        reviewWarning: "评分仅供参考。请备份原图，删除前逐张复核。",
+        noticeMore: "隐私与免责声明",
+        reviewLimits: "自动分析可能误判或漏报。“淘汰”不会删除文件。修图、发布或作出商业决定前，请先检查原图。",
+        reviewPrivacy: "只可提交有权处理的照片。即使已筛选，这份报告仍可能包含整批缩略图、文件名、网址和拍摄信息。持有签名链接的人可能无需登录即可打开报告，请妥善保管文件、链接和导出数据。",
+        reviewTerms: "保证及责任限制按适用服务条款（包括适用时的 Apify 标准合同）处理，不影响法定权利。数据保留及移除方法见 Actor 使用说明。",
         title: '照片筛选与分析', wide: '横排', inputLabel: '输入', doneLabel: '已分析', errorLabel: '读取失败', fitLabel: '填满相框', showStats: '全部分析', details: '详细分析', emptyLabel: '没有符合条件的照片', small: '紧凑', medium: '标准', large: '大图',
         batchGrade: '总评级', modeLabel: '模式', distTitle: '批次质量分布比例',
         btnCopyKeep: '复制保留清单', btnExportCsv: '导出 CSV',
-        kpiTotal: '审核总数', kpiKeep: '保留 (可发布)', kpiReview: '待复核', kpiReject: '淘汰 (剔除)',
+        kpiTotal: '审核总数', kpiKeep: '建议保留', kpiReview: '待复核', kpiReject: '淘汰 (剔除)',
         kpiDup: '连拍重复组', kpiAvg: '平均质量分', dHashSub: '64-bit 感知哈希',
         filterAll: '全部', filterKeep: '保留', filterReview: '待复核', filterReject: '淘汰', filterDup: '连拍组',
         searchPlaceholder: '搜索文件名、相机或问题', sortLabel: '排序方式',
@@ -811,7 +837,7 @@ def build_html_report(
         specExp: '曝光状态', specClip: '高光/暗部溢出', specWhiteBg: '纯白底率', specTone: '色温估计',
         colSubject: '主体颜色', colBackground: '背景颜色', colAccent: '点缀强调色', colOverall: '整体色调',
         wheelSubj: '主体', wheelBg: '背景', wheelTgt: '调色', recipeLbl: '修图参数：',
-        passedAll: '✓ 通过全部专业检测', adviceTitle: '智能诊断与修图建议',
+        passedAll: '✓ 保证及责任限制按适用服务条款（包括适用时的 Apify 标准合同）处理，不影响法定权利。数据保留及移除方法见 Actor 使用说明。', adviceTitle: '智能诊断与修图建议',
         copiedToast: '已复制到剪贴板！',
         verdicts: {{ keep: '✓ 保留', review: '⚠ 待复核', reject: '✕ 淘汰', error: '错误' }},
         expMap: {{ well_exposed: '整體曝光均衡', overexposed: '高光过曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
@@ -869,15 +895,20 @@ def build_html_report(
           if (it.issues.includes('non_white_background')) tips.push(`🛍️ 边缘近白率仅 ${{it.whiteBackgroundPct}}%（电商标准 >= ${{it.minWhiteBackgroundPct}}%），建议抠图填充 #FFFFFF 纯白底。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 连拍重复（组别 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——请与同组最佳照片比较后再决定。`);
           if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
-          if (!tips.length) tips.push(`✅ 专业级精选（评级 ${{it.qualityGrade || 'A'}}）——主体锐利、直方图均衡、低噪纯净且色彩和谐。`);
+          if (!tips.length) tips.push("未检测到问题");
           return tips;
         }}
       }},
       'ja': {{
+        reviewWarning: "判定は参考情報です。原本をバックアップし、削除前に必ずご確認ください。",
+        noticeMore: "プライバシーと免責事項",
+        reviewLimits: "誤判定や見落としがあり得ます。「不採用」でもファイルは削除されません。編集、公開、業務上の判断の前に原本をご確認ください。",
+        reviewPrivacy: "処理する権利のある写真のみを送信してください。絞り込み後もレポートには全件のプレビュー、ファイル名、URL、撮影情報が含まれることがあります。署名付きリンクがあればログインせずに閲覧できる場合があります。ファイル、リンク、出力データの共有にご注意ください。",
+        reviewTerms: "保証と責任の範囲は、該当する場合の Apify 標準契約を含む適用規約に従います。法律上の権利は制限されません。保存と削除については Actor の説明をご覧ください。",
         title: '写真セレクト', wide: '横並び', inputLabel: '入力', doneLabel: '分析済み', errorLabel: 'エラー', fitLabel: '枠に合わせる', showStats: '全ての分析', details: '分析詳細', emptyLabel: '該当する写真はありません', small: '小', medium: '標準', large: '大',
         batchGrade: '総合評価', modeLabel: 'モード', distTitle: 'バッチ品質分布',
         btnCopyKeep: '採用リストをコピー', btnExportCsv: 'CSV出力',
-        kpiTotal: '監査枚数', kpiKeep: '採用 (公開可)', kpiReview: '要確認', kpiReject: '不採用 (除外)',
+        kpiTotal: '監査枚数', kpiKeep: '採用候補', kpiReview: '要確認', kpiReject: '不採用 (除外)',
         kpiDup: '連写グループ', kpiAvg: '平均スコア', dHashSub: '64-bit dHash',
         filterAll: 'すべて', filterKeep: '採用', filterReview: '要確認', filterReject: '不採用', filterDup: '連写グループ',
         searchPlaceholder: 'ファイル名・カメラ・問題を検索', sortLabel: '並び替え',
@@ -889,7 +920,7 @@ def build_html_report(
         specExp: '露出判定', specClip: '白飛び/黒潰れ', specWhiteBg: '白背景率', specTone: '色温度推定',
         colSubject: '被写体の色', colBackground: '背景の色', colAccent: 'アクセント色', colOverall: '全体トーン',
         wheelSubj: '被写体', wheelBg: '背景', wheelTgt: '調色', recipeLbl: '現像レシピ:',
-        passedAll: '✓ 全プロ基準クリア', adviceTitle: 'スタジオ診断・現像アドバイス',
+        passedAll: '✓ 保証と責任の範囲は、該当する場合の Apify 標準契約を含む適用規約に従います。法律上の権利は制限されません。保存と削除については Actor の説明をご覧ください。', adviceTitle: 'スタジオ診断・現像アドバイス',
         copiedToast: 'クリップボードにコピーしました！',
         verdicts: {{ keep: '✓ 採用', review: '⚠ 要確認', reject: '✕ 不採用', error: 'エラー' }},
         expMap: {{ well_exposed: '全体は適正露出', overexposed: '露出オーバー', underexposed: '露出アンダー', low_contrast: '低コントラスト' }},
@@ -947,7 +978,7 @@ def build_html_report(
           if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外周の白背景率 ${{it.whiteBackgroundPct}}% (EC基準 >= ${{it.minWhiteBackgroundPct}}%)。背景切り抜きで #FFFFFF に統一してください。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連写グループ ${{it.duplicateGroupId}} の重複カット${{it.duplicateSimilarityPct ? ' (' + it.duplicateSimilarityPct + '%一致)' : ''}}——削除前にベストショットと比較してください。`);
           if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
-          if (!tips.length) tips.push(`✅ スタジオ採用品質 (評価 ${{it.qualityGrade || 'A'}})——ピント・ヒストグラム・低ノイズ・色彩調和すべて優秀です。`);
+          if (!tips.length) tips.push("問題は検出されませんでした");
           return tips;
         }}
       }}
@@ -1214,11 +1245,17 @@ def build_html_report(
       showToast();
     }});
 
+    function csvCell(value) {{
+      let text = String(Array.isArray(value) ? value.join('|') : value ?? '');
+      if (typeof value !== 'number' && /^[\\s\\u0000-\\u001f\\uFEFF]*[=+@＝＋－＠-]/u.test(text)) text = "'" + text;
+      return '"' + text.replaceAll('"','""') + '"';
+    }}
+
     document.getElementById('exportCsvBtn').addEventListener('click', () => {{
       const cols = ['sku','variantId','productRank','productFillPct','subjectAreaPct','subjectBoxPct','isExactDuplicate','sha256','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup','photographyWarnings','frameHighlightPct','frameShadowPct','tiltDegrees','rotationCorrectionDeg','tiltConfidence','thirdsDistancePct','headroomPct'];
       const rows = [cols.join(',')];
       REPORT_DATA.items.forEach(it => {{
-        rows.push(cols.map(k => '"' + String(Array.isArray(it[k]) ? it[k].join('|') : it[k] ?? '').replaceAll('"','""') + '"').join(','));
+        rows.push(cols.map(k => csvCell(it[k])).join(','));
       }});
       const blob = new Blob([rows.join('\\n')], {{ type: 'text/csv;charset=utf-8;' }});
       const a = document.createElement('a');

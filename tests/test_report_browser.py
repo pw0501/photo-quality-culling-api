@@ -23,6 +23,8 @@ def test_report_navigation(tmp_path):
     const get = id => document.getElementById(id);
     const verify = (ok, name) => { if (!ok) throw Error(name); };
     try {
+      verify(csvCell('  =test') === '"\\'  =test"' && csvCell(-2) === '"-2"', 'csv safety');
+      verify(csvCell('a"b') === '"a""b"', 'csv quotes');
       const cards = get('cardGrid');
       verify(cards.children.length === 24, 'initial');
       get('forwardPage').click();
@@ -49,7 +51,8 @@ def test_report_navigation(tmp_path):
     } catch(e) {document.body.textContent='failed '+e.message;}
     </script>"""
     path = tmp_path / "report.html"
-    path.write_text(report.replace("</body>", script + "</body>"), encoding="utf8")
+    # Run the browser harness inside the trusted script, keeping the production CSP intact.
+    path.write_text(report.replace("</script>", script.split('<script>')[1]), encoding="utf8")
     result = subprocess.run([chrome, "--headless", "--disable-gpu", "--dump-dom",
                              f"--user-data-dir={tmp_path / 'profile'}", path.as_uri()],
                             text=True, capture_output=True, timeout=60)
@@ -125,6 +128,12 @@ def test_responsive_report(tmp_path):
           void frame.offsetWidth;
           for (const lang of ['en','zh-TW','zh-CN','ja']) {
             pick('[data-lang="'+lang+'"]').click();
+            const notice = pick('#reviewNotice');
+            const keywords = {'en':'Back up','zh-TW':'備份','zh-CN':'备份','ja':'バックアップ'};
+            check(notice.innerText.includes(keywords[lang]), 'warning '+lang);
+            notice.open = true;
+            check(notice.innerText.includes('Apify') && d.body.scrollWidth <= w+1, 'notice '+w+lang);
+            notice.open = false;
             for (const size of ['small','medium','large','wide']) {
               pick('button[data-size="'+size+'"]').click();
               const info = [w,h,lang,size].join('/');

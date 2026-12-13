@@ -40,6 +40,7 @@ class AuditConfig:
     require_resolution: bool = False
     preview_edge: int = 192
     check_headroom: bool = True
+    privacy_mode: bool = False
 
     def __post_init__(self) -> None:
         for value in (self.sharpness_min, self.min_exposure_score, self.max_noise,
@@ -965,10 +966,7 @@ def _build_recommendations(
         )
 
     if not tips:
-        tips.append(
-            f'Studio keeper (Grade {_score_to_grade(sharp * 0.5 + exposure["exposureScore"] * 0.5)}): '
-            'tack-sharp detail, balanced histogram, clean noise floor, and harmonious color separation.'
-        )
+        tips.append('Review the original at full size before deciding.')
 
     return tips
 
@@ -980,9 +978,9 @@ def analyze_image_bytes(
     include_thumbnail: bool = False,
 ) -> dict[str, Any] | tuple[dict[str, Any], str]:
     """Analyze a single image from raw bytes and return a flat, MCP-ready dictionary."""
-    with Image.open(io.BytesIO(image_bytes)) as raw_img:
+    with Image.open(io.BytesIO(image_bytes), formats=('JPEG', 'PNG', 'WEBP', 'TIFF', 'BMP')) as raw_img:
         img_format = (raw_img.format or 'UNKNOWN').upper()
-        exif_data, shutter_sec = _extract_exif(raw_img, config.include_gps)
+        exif_data, shutter_sec = ({}, None) if config.privacy_mode else _extract_exif(raw_img, config.include_gps)
         width, height = raw_img.size
         if width * height > Image.MAX_IMAGE_PIXELS:
             raise ValueError('Image exceeds 100 MP / 圖片超過一億像素')
@@ -1257,7 +1255,7 @@ def annotate_duplicate_groups(items: list[dict[str, Any]], threshold: int = 8) -
                 if candidate['verdict'] == 'keep':
                     candidate['verdict'] = 'review'
                 recs = candidate.setdefault('recommendations', [])
-                recs[:] = [r for r in recs if not r.startswith('Studio keeper')]
+                recs[:] = [r for r in recs if r != 'Review the original at full size before deciding.']
                 recs.append(f"Possible duplicate in {best['duplicateGroupId']}. Compare with {best['url']} before removing.")
                 break
             else:

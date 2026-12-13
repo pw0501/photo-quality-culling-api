@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 import math
 
 import cv2
@@ -64,7 +65,15 @@ def alignment(gray):
 
 @lru_cache(maxsize=1)
 def _face_detector():
-    return cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+    # OpenCV on Windows may not decode a non-ASCII installation path.
+    model = Path(cv2.data.haarcascades, 'haarcascade_frontalface_default.xml')
+    detector = cv2.CascadeClassifier()
+    storage = cv2.FileStorage(model.read_text(encoding='utf8'), cv2.FILE_STORAGE_MEMORY | cv2.FILE_STORAGE_READ)
+    try:
+        detector.read(storage.getFirstTopLevelNode())
+    finally:
+        storage.release()
+    return detector
 
 
 def _headroom(gray):
