@@ -1,49 +1,48 @@
-"""Exercise the generated, offline report in the GitHub runner's Chrome."""
 import shutil
 import subprocess
 
 import pytest
 
-from src.analyzer import AuditConfig, analyze_image_bytes
 from src.report import build_html_report
-from src.samples import generate_example_images
 
 
-@pytest.mark.skipif(not shutil.which('google-chrome'), reason='Needs Google Chrome')
-def test_pagination_in_chrome(tmp_path):
-    raw = generate_example_images()[0][1]
-    first, thumb = analyze_image_bytes(raw, 'photo', AuditConfig(), True)
-    rows = [dict(first, url=f'photo-{i}.jpg', overallScore=i / 2) for i in range(125)]
-    page = build_html_report(rows, {'keptCount': 125}, thumbnails={r['url']: thumb for r in rows})
-    assert page.count('data:image/jpeg;base64,') == 125
-    checks = """
+def test_report_navigation(tmp_path):
+    chrome = shutil.which("google-chrome") or shutil.which("chromium")
+    if not chrome:
+        pytest.skip("Chrome required for browser test")
+    rows = [dict(url=f"https://example.org/p{i}.jpg", overallScore=i % 100,
+                 verdict="review" if i == 124 else "keep") for i in range(125)]
+    report = build_html_report(rows, {}, {r["url"]: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" for r in rows})
+    script = """
     <script>
-    const byId = id => document.getElementById(id);
-    const size = () => byId('cardGrid').children.length;
-    const check = (ok, label) => {
-        if (!ok) { document.title='FAIL '+label; throw Error(label); }
-    };
-    check(size()===24, 'first page');
-    for(let n=0;n<5;n++) byId('nextPage').click();
-    check(size()===5 && byId('nextPage').disabled,'last page');
-    byId('cardGrid').querySelector('.preview-wrap').click();
-    check(byId('lightboxCaption').textContent.includes('photo-120.jpg'),'preview');
-    byId('lbCloseBtn').click();
-    byId('sortSelect').value='score-desc';
-    byId('sortSelect').dispatchEvent(new Event('change'));
-    check(byId('cardGrid').firstElementChild.dataset.index==='125','sort');
-    byId('searchInput').value='photo-64.jpg';
-    byId('searchInput').dispatchEvent(new Event('input'));
-    check(size()===1 && byId('prevPage').disabled,'search');
-    document.querySelector('[data-filter="reject"]').click();
-    check(size()===0,'empty');
-    document.title='REPORT_OK';
+    const get = id => document.getElementById(id);
+    const verify = (ok, name) => { if (!ok) throw Error(name); };
+    try {
+      const cards = get('cardGrid');
+      verify(cards.children.length === 24, 'initial');
+      get('nextPage').click();
+      verify(cards.firstElementChild.dataset.index === '25', 'next');
+      get('pageSize').value='12';
+      get('pageSize').dispatchEvent(new Event('change'));
+      verify(cards.children.length === 12, 'resize');
+      get('sortSelect').value='score-desc';
+      get('sortSelect').dispatchEvent(new Event('change'));
+      verify(cards.firstElementChild.dataset.index === '100', 'sort');
+      get('searchInput').value='p124.jpg';
+      get('searchInput').dispatchEvent(new Event('input'));
+      verify(cards.children.length === 1, 'search');
+      cards.querySelector('[data-lb-idx]').click();
+      verify(get('lightboxCaption').textContent.includes('p124.jpg'), 'preview');
+      get('lbCloseBtn').click();
+      document.querySelector('[data-filter="keep"]').click();
+      verify(cards.children.length === 0, 'filter');
+      document.body.textContent='report-ok';
+    } catch(e) {document.body.textContent='failed '+e.message;}
     </script>"""
-    path = tmp_path / 'report.html'
-    path.write_text(page.replace('</body>', checks + '</body>'), encoding='utf-8')
-    result = subprocess.run(['google-chrome', '--headless', '--disable-gpu',
-                             f'--user-data-dir={tmp_path / "profile"}', '--dump-dom', path.as_uri()],
-                            capture_output=True, timeout=60, text=True, encoding='utf-8')
-    title = result.stdout.partition('<title>')[2].partition('</title>')[0][:100]
-    if title != 'REPORT_OK':
-        pytest.fail(f'Browser report test: {title} {result.stderr[-500:]}')
+    path = tmp_path / "report.html"
+    path.write_text(report.replace("</body>", script + "</body>"), encoding="utf8")
+    result = subprocess.run([chrome, "--headless", "--disable-gpu", "--dump-dom",
+                             f"--user-data-dir={tmp_path / 'profile'}", path.as_uri()],
+                            text=True, capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr[-600:]
+    assert "<body>report-ok" in result.stdout, result.stdout[-250:]

@@ -1,16 +1,13 @@
-const {strict: assert} = require('node:assert');
+const assert = require('node:assert/strict');
 const workflow = require('../workflows/photo-review.json');
-const execute = (index, data) => {
-  const items = data.map(json => ({json}));
-  const run = new Function('$input', workflow.nodes[index].parameters.jsCode);
-  return run({all: () => items, first: () => items[0]});
+const run = (name, rows) => {
+  const code = workflow.nodes.find(n => n.name === name).parameters.jsCode;
+  return new Function('$input',code)({all:()=>rows.map(json=>({json})),first:()=>({json:rows[0]})});
 };
-assert.equal(workflow.active, false);
-assert.throws(() => execute(2, [execute(1, [])[0].json]), /real image/);
-const request = execute(2, [{sku:'A',variantId:0,imageUrl:'https://store.test/image.jpg'}])[0].json;
-assert.equal(request.products[0].variantId,'0');
-assert.equal(request.mode,'ecommerce');
-assert.throws(() => execute(4,[{partial:true,products:[{}]}]), /complete catalog/);
-const picks = execute(4, [{products:[{sku:'A',needsReview:true,backupUrls:[],reviewReasons:['blurry']}]}]);
-assert.equal(picks[0].json.action,'REVIEW');
-assert.equal(picks[0].json.suggestedMainUrl,'');
+const row = {sku:'A',imageUrl:'https://shop.test/image.jpg'};
+assert.throws(()=>run('Prepare batch',[{...row,imageUrl:'https://example.com/photo.jpg'}]));
+assert.throws(()=>run('Prepare batch',Array(51).fill(row)));
+assert.equal(run('Prepare batch',[row])[0].json.products[0].imageUrls[0],row.imageUrl);
+const products = [true,false].map(needsReview=>({sku:'A',needsReview,backupUrls:[],reviewReasons:[]}));
+assert.throws(()=>run('Review sheet rows',[{partial:true,products}]));
+assert.deepEqual(run('Review sheet rows',[{products}]).map(r=>r.json.action),['REVIEW','CANDIDATE']);

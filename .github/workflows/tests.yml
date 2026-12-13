@@ -20,9 +20,7 @@ jobs:
       - run: python -m pip install -r requirements.txt pytest
       - run: python -m pytest -q --tb=short
       - run: node tests/workflow.cjs
-      - name: Verify import in a disposable n8n instance
+      - name: Import workflow in isolated n8n
         run: |
           docker pull n8nio/n8n:stable
-          docker run --rm --network none -e N8N_DIAGNOSTICS_ENABLED=false \
-            -v "$PWD/workflows:/imports:ro" n8nio/n8n:stable \
-            import:workflow --input=/imports/photo-review.json
+          docker run --rm --network none -e N8N_DIAGNOSTICS_ENABLED=false -v "$PWD/workflows:/fixtures:ro" n8nio/n8n:stable import:workflow --input=/fixtures/photo-review.json
