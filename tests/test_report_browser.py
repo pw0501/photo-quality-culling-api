@@ -95,6 +95,7 @@ def test_responsive_report(tmp_path):
       const failures = new Set();
       const check = (v,msg) => {if (!v) failures.add(msg);};
       try {
+        check(pick('.wrap').dataset.size==='wide', 'default layout');
         const first = pick('.card');
         check(first.querySelector('.analysis').hidden, 'initial collapse');
         first.querySelector('.inspect').click();
@@ -106,13 +107,19 @@ def test_responsive_report(tmp_path):
           void frame.offsetWidth;
           for (const lang of ['en','zh-TW','zh-CN','ja']) {
             pick('[data-lang="'+lang+'"]').click();
-            for (const size of ['small','medium','large']) {
+            for (const size of ['small','medium','large','wide']) {
               pick('button[data-size="'+size+'"]').click();
               const info = [w,h,lang,size].join('/');
+              if (size==='wide') {
+                const image = pick('.preview-wrap').getBoundingClientRect();
+                const body = pick('.card-body').getBoundingClientRect();
+                check(w>=740 ? body.left>=image.right-1 : body.top>=image.bottom-1, 'direction '+info);
+                check(pick('.subbars').clientHeight>0, 'metrics '+info);
+              }
               check(d.documentElement.scrollWidth <= d.documentElement.clientWidth + 1, 'document '+info);
               check(pick('#cardGrid').offsetWidth > d.documentElement.clientWidth*.88, 'wasted width '+info);
               check(d.defaultView.getComputedStyle(pick('.preview-img')).objectFit === 'contain', 'fit '+info);
-              for (const el of d.querySelectorAll('.card,.tools,.tuning,.pager,.filters,.analysis,.card-foot,.mast')) {
+              for (const el of d.querySelectorAll('.card,header,.toolbar,.tools,.tuning,.pager,.filters,.analysis,.card-foot,.mast')) {
                 check(el.scrollWidth <= el.clientWidth+2, 'overflow '+info+' '+el.className+' '+el.scrollWidth+'/'+el.clientWidth);
               }
             }
@@ -143,6 +150,7 @@ def test_responsive_report(tmp_path):
         pick('#fit').click();
         check(d.defaultView.getComputedStyle(pick('.preview-img')).objectFit === 'cover', 'fill');
         pick('#detailsToggle').click();
+        check(pick('.subbars').clientHeight>0, 'overview metrics');
         check(!pick('.analysis:not([hidden])'), 'collapse all');
         pick('[data-filter="error"]').click();
         check(!pick('#empty').hidden, 'zero matches');
