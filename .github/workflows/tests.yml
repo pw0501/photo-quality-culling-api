@@ -24,18 +24,17 @@ jobs:
       - run: python -m pytest -q --tb=short
       - name: Generate offline preview with built-in examples
         run: PYTHONPATH=. python tests/test_report_browser.py
-      - name: Capture desktop preview
+      - name: Capture desktop and phone previews
         run: |
           google-chrome --headless --hide-scrollbars --disable-gpu --window-size=1440,780 --virtual-time-budget=1500 --screenshot=gallery.png "file://$PWD/photo-review-demo.html"
-          echo "::group::Review render"
-          base64 -w 2048 gallery.png | sed 's/^/DEMO_PNG /'
-          echo "::endgroup::"
+          google-chrome --headless --hide-scrollbars --disable-gpu --window-size=390,844 --virtual-time-budget=1500 --screenshot=mobile.png "file://$PWD/photo-review-demo.html"
       - uses: actions/upload-artifact@v4
         with:
           name: photo-review-demo
           path: |
             photo-review-demo.html
             gallery.png
+            mobile.png
           retention-days: 14
       - run: node tests/workflow.cjs
       - name: Import workflow in isolated n8n
