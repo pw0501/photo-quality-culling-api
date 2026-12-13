@@ -8,7 +8,7 @@
   --tile:clamp(310px,21vw,390px);
 }
 * { box-sizing:border-box }
-body {margin:0;background:#101113;color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased}
+body {margin:0;background:#101113;color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Microsoft JhengHei","Noto Sans CJK TC",sans-serif;font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased}
 button,input,select {font:inherit;color:inherit;min-width:0}
 button,select,summary {cursor:pointer}
 button,select,.search {border:1px solid var(--line);border-radius:8px;background:var(--surface);min-height:38px;padding:0 13px;font-size:13px;font-weight:550;transition:background .16s,border-color .16s}
@@ -281,3 +281,12 @@ body:has(.modal.open) {overflow:hidden}
  .grid {gap:10px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+#bottomPager {display:flex;justify-content:center;align-items:center;gap:12px;padding:24px 0 0}
+#bottomPager button {font-size:18px;width:40px}
+#backTop {margin-right:auto}
+#pageNumber {font-size:13px}
+#lightboxImg {touch-action:pan-y pinch-zoom}
+@media(hover:none){
+ .foot-actions button,.tools button,.pager button,.view button {min-height:40px}
+}

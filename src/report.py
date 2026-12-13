@@ -585,6 +585,12 @@ def build_html_report(
     </div>
     <div id="empty" data-i18n="emptyLabel" hidden></div>
     <main class="grid" id="cardGrid"></main>
+    <nav id="bottomPager" aria-label="Pages" hidden>
+      <button id="backTop" aria-label="Back to top">↑</button>
+      <button id="backPage" aria-label="Previous">‹</button>
+      <span id="pageNumber"></span>
+      <button id="forwardPage" aria-label="Next">›</button>
+    </nav>
     <template id="cardSource">{card_source}</template>
   </div>
 
@@ -1042,9 +1048,21 @@ def build_html_report(
       prev.disabled = page === 0;
       next.disabled = page + 1 >= pages;
       document.getElementById('pageStatus').textContent = (pages ? page + 1 : 0) + ' / ' + pages;
+      document.getElementById('bottomPager').hidden = pages <= 1;
+      document.getElementById('pageNumber').textContent = document.getElementById('pageStatus').textContent;
+      document.getElementById('backPage').disabled = prev.disabled;
+      document.getElementById('forwardPage').disabled = next.disabled;
       document.getElementById('empty').hidden = matches.length > 0;
       applyLang(currentLang);
     }}
+    document.getElementById('backTop').onclick = () => window.scrollTo(0,0);
+    function turnPage(button) {{
+      button.click();
+      document.querySelector('.toolbar').scrollIntoView();
+      button.focus({{preventScroll:true}});
+    }}
+    document.getElementById('backPage').onclick = () => turnPage(prev);
+    document.getElementById('forwardPage').onclick = () => turnPage(next);
     prev.onclick = () => {{ page--; renderPage(); }};
     next.onclick = () => {{ page++; renderPage(); }};
     perPage.onchange = () => {{ page = 0; renderPage(); }};
@@ -1108,6 +1126,7 @@ def build_html_report(
 
     document.getElementById('copyKeepBtn').addEventListener('click', () => {{
       const text = REPORT_DATA.items.filter(it => it.verdict === 'keep').map(it => it.url).join('\\n');
+      if (!text) return showToast(I18N[currentLang].emptyLabel);
       navigator.clipboard?.writeText(text);
       showToast();
     }});
@@ -1163,6 +1182,17 @@ def build_html_report(
       openLightbox(nextIdx);
     }}
 
+    let touchStart = null;
+    modal.addEventListener('touchstart', e => {{
+      touchStart = e.touches.length === 1 ? e.touches[0] : null;
+    }}, {{passive:true}});
+    modal.addEventListener('touchend', e => {{
+      if (!touchStart || e.touches.length) return;
+      const dx = e.changedTouches[0].clientX - touchStart.clientX;
+      const dy = e.changedTouches[0].clientY - touchStart.clientY;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy)*1.5) stepLightbox(dx < 0 ? 1 : -1);
+      touchStart = null;
+    }});
     source.querySelectorAll('.preview-wrap[data-lb-idx]').forEach(el => {{
       el.addEventListener('click', () => openLightbox(parseInt(el.dataset.lbIdx, 10)));
     }});

@@ -20,6 +20,10 @@ def test_report_navigation(tmp_path):
     try {
       const cards = get('cardGrid');
       verify(cards.children.length === 24, 'initial');
+      get('forwardPage').click();
+      verify(cards.firstElementChild.dataset.index === '25', 'bottom next');
+      get('backPage').click();
+      verify(cards.firstElementChild.dataset.index === '1', 'bottom previous');
       get('nextPage').click();
       verify(cards.firstElementChild.dataset.index === '25', 'next');
       get('pageSize').value='12';
@@ -59,7 +63,7 @@ def demo_report():
         if i == 1:
             with Image.open(io.BytesIO(data)) as photo:
                 buf = io.BytesIO()
-                photo.transpose(Image.Transpose.ROTATE_90).save(buf, 'JPEG')
+                photo.crop((440, 0, 975, 800)).save(buf, 'JPEG', quality=95)
                 data = buf.getvalue()
         row, thumbs[url] = analyze_image_bytes(data, url, AuditConfig(preview_edge=640), True)
         rows.append(row)
@@ -94,6 +98,7 @@ def test_responsive_report(tmp_path):
         check(!pick('.analysis[hidden]'), 'all expanded');
         for (const [w,h] of [[320,640],[390,844],[844,390],[768,1024],[1024,768],[1280,800],[2048,1152],[2560,1440]]) {
           frame.width = w; frame.height = h;
+          void frame.offsetWidth;
           for (const lang of ['en','zh-TW','zh-CN','ja']) {
             pick('[data-lang="'+lang+'"]').click();
             for (const size of ['small','medium','large']) {
