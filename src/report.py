@@ -415,6 +415,7 @@ def build_html_report(
                   <span class="score">{score_text}<small>{html.escape(grade)}</small></span>
                 </div>
                 <div class="metadata"><span>{camera}</span><span>{res_badge}</span></div>
+                <div class="photo-alert"></div>
                 <div class="card-foot">
                   <span class="badge {_badge_class(verdict)}" data-verdict-badge="{html.escape(verdict)}"></span>
                   <div class="foot-actions">
@@ -424,6 +425,7 @@ def build_html_report(
                 </div>
                 {error_block}
                 <section class="analysis" hidden id="stats-{idx}">
+                  <div class="photo-details"></div>
                   <div class="spec">{exif_hud}</div>
                   {dup_badge}{details}
                   <div class="issues">{issues_html}</div>
@@ -438,6 +440,11 @@ def build_html_report(
         client_items.append(
             {
                 'productRank': item.get('productRank'),
+                **{key: item.get(key) for key in (
+                    'photographyWarnings', 'tiltDegrees', 'rotationCorrectionDeg', 'tiltConfidence',
+                    'frameHighlightPct', 'frameShadowPct', 'rgbClipPct', 'subjectExposure',
+                    'backgroundExposure', 'subjectCenter', 'faceBox', 'thirdsDistancePct',
+                    'headroomPct', 'referenceLines', 'overlayCells')},
                 'sku': item.get('sku'),
                 'variantId': item.get('variantId'),
                 'url': url,
@@ -557,6 +564,7 @@ def build_html_report(
       <i style="width:{rev_pct}%;background:var(--review)"></i>
       <i style="width:{rej_pct}%;background:var(--reject)"></i>
     </div>
+    <select id="warningFilter" class="sort-select"></select>
     <div class="toolbar">
       <div class="tools">
         <label class="search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0"/></svg><input type="search" id="searchInput" aria-label="Search photos"/></label>
@@ -603,9 +611,10 @@ def build_html_report(
     </div>
     <div class="lb-stage">
       <button class="lb-nav" id="lbPrev" aria-label="Previous">‹</button>
-      <img id="lightboxImg" src="" alt="" />
+      <div class="photo-stage"><img id="lightboxImg" src="" alt="" /><svg id="guides" aria-hidden="true"></svg></div>
       <button class="lb-nav" id="lbNext" aria-label="Next">›</button>
     </div>
+    <div class="guide-box"><div id="photoModes"></div><div id="guideNote" aria-live="polite"></div></div>
     <div class="lb-meta" id="lightboxMeta"></div>
   </div>
 
@@ -632,7 +641,7 @@ def build_html_report(
         passedAll: '✓ Passed all checks', adviceTitle: 'Studio Diagnostics & Advice',
         copiedToast: 'Copied to clipboard!',
         verdicts: {{ keep: '✓ KEEP', review: '⚠ REVIEW', reject: '✕ REJECT', error: 'ERROR' }},
-        expMap: {{ well_exposed: 'Balanced', overexposed: 'Overexposed', underexposed: 'Underexposed', low_contrast: 'Flat Contrast' }},
+        expMap: {{ well_exposed: 'Balanced overall', overexposed: 'Overexposed', underexposed: 'Underexposed', low_contrast: 'Flat Contrast' }},
         toneMap: {{ warm: 'Warm', neutral: 'Neutral', cool: 'Cool' }},
         harmonies: {{ complementary: 'Complementary', split_complementary: 'Split-Comp', triadic: 'Triadic', analogous: 'Analogous', monochromatic: 'Monochrome', achromatic: 'Neutral Studio' }},
         colors: {{ red: 'Red', coral: 'Coral', orange: 'Orange', gold: 'Gold', green: 'Green', teal: 'Teal', cyan: 'Cyan', blue: 'Blue', purple: 'Purple', magenta: 'Magenta', white: 'White', gray: 'Neutral Gray', black: 'Deep Black' }},
@@ -710,7 +719,7 @@ def build_html_report(
         passedAll: '✓ 通過全部專業檢測', adviceTitle: '智能診斷與修圖建議',
         copiedToast: '已複製到剪貼簿！',
         verdicts: {{ keep: '✓ 保留', review: '⚠ 待覆核', reject: '✕ 淘汰', error: '錯誤' }},
-        expMap: {{ well_exposed: '曝光均衡', overexposed: '高光過曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
+        expMap: {{ well_exposed: '整體曝光均衡', overexposed: '高光過曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
         toneMap: {{ warm: '偏暖', neutral: '自然標準', cool: '偏冷' }},
         harmonies: {{ complementary: '互補色對比', split_complementary: '分裂互補色', triadic: '三角色和諧', analogous: '鄰近色和諧', monochromatic: '單色系層次', achromatic: '極簡無彩色' }},
         colors: {{ red: '緋紅', coral: '珊瑚橙紅', orange: '暖橙', gold: '琥珀金', green: '翠綠', teal: '藍綠青', cyan: '亮青', blue: '鈷藍', purple: '紫羅蘭', magenta: '洋紅', white: '純白', gray: '中性灰', black: '曜石黑' }},
@@ -765,7 +774,7 @@ def build_html_report(
           if (it.issues.includes('non_white_background')) tips.push(`🛍️ 外框近白率僅 ${{it.whiteBackgroundPct}}%（所選要求 >= ${{it.minWhiteBackgroundPct}}%），建議去背並填滿 #FFFFFF 純白底。`);
           if (it.issues.includes('near_duplicate')) tips.push(`🗂️ 連拍重複（組別 ${{it.duplicateGroupId}}${{it.duplicateSimilarityPct ? '，相似度 ' + it.duplicateSimilarityPct + '%' : ''}}）——請與同組最佳相片比較後再決定。`);
           if (!tips.length && it.verdict !== 'keep') tips.push((it.issues.join(', ') || it.verdict).replaceAll('_', ' '));
-          if (!tips.length) tips.push(`✅ 專業級精選（評級 ${{it.qualityGrade || 'A'}}）——主體銳利、直方圖曝光均衡、純淨低噪且色彩層次立體。`);
+          if (!tips.length) tips.push(`✅ 專業級精選（評級 ${{it.qualityGrade || 'A'}}）——主體銳利、直方圖整體曝光均衡、純淨低噪且色彩層次立體。`);
           return tips;
         }}
       }},
@@ -788,7 +797,7 @@ def build_html_report(
         passedAll: '✓ 通过全部专业检测', adviceTitle: '智能诊断与修图建议',
         copiedToast: '已复制到剪贴板！',
         verdicts: {{ keep: '✓ 保留', review: '⚠ 待复核', reject: '✕ 淘汰', error: '错误' }},
-        expMap: {{ well_exposed: '曝光均衡', overexposed: '高光过曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
+        expMap: {{ well_exposed: '整體曝光均衡', overexposed: '高光过曝', underexposed: '暗部欠曝', low_contrast: '反差偏低' }},
         toneMap: {{ warm: '偏暖', neutral: '自然标准', cool: '偏冷' }},
         harmonies: {{ complementary: '互补色对比', split_complementary: '分裂互补色', triadic: '三角色和谐', analogous: '邻近色和谐', monochromatic: '单色系层次', achromatic: '极简无彩色' }},
         colors: {{ red: '绯红', coral: '珊瑚橙红', orange: '暖橙', gold: '琥珀金', green: '翠绿', teal: '蓝绿青', cyan: '亮青', blue: '钴蓝', purple: '紫罗兰', magenta: '洋红', white: '纯白', gray: '中性灰', black: '曜石黑' }},
@@ -866,7 +875,7 @@ def build_html_report(
         passedAll: '✓ 全プロ基準クリア', adviceTitle: 'スタジオ診断・現像アドバイス',
         copiedToast: 'クリップボードにコピーしました！',
         verdicts: {{ keep: '✓ 採用', review: '⚠ 要確認', reject: '✕ 不採用', error: 'エラー' }},
-        expMap: {{ well_exposed: '適正露出', overexposed: '露出オーバー', underexposed: '露出アンダー', low_contrast: '低コントラスト' }},
+        expMap: {{ well_exposed: '全体は適正露出', overexposed: '露出オーバー', underexposed: '露出アンダー', low_contrast: '低コントラスト' }},
         toneMap: {{ warm: '暖色系', neutral: 'ニュートラル', cool: '寒色系' }},
         harmonies: {{ complementary: '補色コントラスト', split_complementary: '分裂補色', triadic: 'トライアド調和', analogous: '類似色調和', monochromatic: 'モノクローム', achromatic: 'ニュートラル' }},
         colors: {{ red: 'レッド', coral: 'コーラル', orange: 'オレンジ', gold: 'アンバーゴールド', green: 'グリーン', teal: 'ティール', cyan: 'シアン', blue: 'コバルトブルー', purple: 'パープル', magenta: 'マゼンタ', white: 'ホワイト', gray: 'グレー', black: 'ブラック' }},
@@ -1006,6 +1015,7 @@ def build_html_report(
           ul.appendChild(li);
         }});
       }});
+      renderDiagnostics();
     }}
 
     const grid = document.getElementById('cardGrid');
@@ -1075,7 +1085,7 @@ def build_html_report(
           activeFilter === 'all' ||
           (activeFilter === 'dup' ? c.dataset.dup === '1' : c.dataset.verdict === activeFilter);
         const matchQuery = !q || (c.dataset.search || '').includes(q);
-        return matchFilter && matchQuery;
+        return matchFilter && matchQuery && includePhoto(c);
       }});
       renderPage();
     }}
@@ -1132,10 +1142,10 @@ def build_html_report(
     }});
 
     document.getElementById('exportCsvBtn').addEventListener('click', () => {{
-      const cols = ['sku','variantId','productRank','productFillPct','subjectAreaPct','subjectBoxPct','isExactDuplicate','sha256','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup'];
+      const cols = ['sku','variantId','productRank','productFillPct','subjectAreaPct','subjectBoxPct','isExactDuplicate','sha256','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup','photographyWarnings','frameHighlightPct','frameShadowPct','tiltDegrees','rotationCorrectionDeg','tiltConfidence','thirdsDistancePct','headroomPct'];
       const rows = [cols.join(',')];
       REPORT_DATA.items.forEach(it => {{
-        rows.push(cols.map(k => JSON.stringify(it[k] ?? '')).join(','));
+        rows.push(cols.map(k => '"' + String(Array.isArray(it[k]) ? it[k].join('|') : it[k] ?? '').replaceAll('"','""') + '"').join(','));
       }});
       const blob = new Blob([rows.join('\\n')], {{ type: 'text/csv;charset=utf-8;' }});
       const a = document.createElement('a');
@@ -1159,6 +1169,7 @@ def build_html_report(
       const exifParts = [cur.cameraModel, cur.lensModel, cur.focalLengthMm ? cur.focalLengthMm + 'mm' : null, cur.fNumber ? 'f/' + cur.fNumber : null, cur.shutterSpeed, cur.iso ? 'ISO ' + cur.iso : null].filter(Boolean);
       modalMeta.textContent = exifParts.join(' · ') || cur.url;
       modal.classList.add('open');
+      drawGuides();
       wrap.inert = true;
       document.getElementById('lbCloseBtn').focus();
     }}
@@ -1207,6 +1218,7 @@ def build_html_report(
       if (e.key === 'ArrowRight') stepLightbox(1);
     }});
 
+    {Path(__file__).with_name('overlays.js').read_text(encoding='utf8')}
     let initialLang = REPORT_DATA.defaultLang || 'en';
     try {{
       const saved = localStorage.getItem('pq_report_lang');

@@ -63,7 +63,12 @@ def demo_report():
         if i == 1:
             with Image.open(io.BytesIO(data)) as photo:
                 buf = io.BytesIO()
-                photo.crop((440, 0, 975, 800)).save(buf, 'JPEG', quality=95)
+                from PIL import ImageDraw
+                scene = photo.crop((440, 0, 975, 800))
+                draw = ImageDraw.Draw(scene)
+                draw.polygon([(0,420),(535,460),(535,800),(0,800)], fill='#354b6a')
+                draw.ellipse((360,160,450,250), fill='white')
+                scene.save(buf, 'JPEG', quality=95)
                 data = buf.getvalue()
         row, thumbs[url] = analyze_image_bytes(data, url, AuditConfig(preview_edge=640), True)
         rows.append(row)
@@ -114,7 +119,26 @@ def test_responsive_report(tmp_path):
           }
           pick('.preview-wrap').click();
           check(pick('#lightboxImg').getBoundingClientRect().bottom <= h, 'modal '+w);
+          const buttons = d.querySelectorAll('#photoModes button');
+          check(buttons.length===6, 'overlay modes');
+          buttons[2].click();
+          check(d.querySelectorAll('#guides line').length===4, 'thirds grid');
+          pick('#lbNext').click();
+          buttons[1].click();
+          check(pick('#guides rect'), 'highlight map');
+          buttons[3].click();
+          check(pick('#guideNote').textContent.length>0, 'level feedback');
+          buttons[4].click();
+          buttons[5].click();
+          buttons[0].click();
+          check(!pick('#guides *'), 'clear overlay');
           pick('#lbCloseBtn').click();
+          const warning = pick('#warningFilter');
+          warning.value='highlights';
+          warning.onchange();
+          check(pick('.photo-alert')?.textContent.length>0, 'alert filter');
+          warning.value='';
+          warning.onchange();
         }
         pick('#fit').click();
         check(d.defaultView.getComputedStyle(pick('.preview-img')).objectFit === 'cover', 'fill');

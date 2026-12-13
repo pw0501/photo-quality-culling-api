@@ -2,9 +2,18 @@
 
 Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-## Try it · v1.4
+## Photography review · v1.5
 
-Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.4` and the Console assigns a separate build number.
+Use the warning menu above search in REPORT.html to review a batch. Open any preview to switch between Original (unmarked preview), Exposure, Thirds, Level, Subject and Detail. The offline viewer uses normalized guides on a preview. It never rotates or edits the input.
+
+- Exposure shows 24 × 16 cells containing at least 10% near-white (red, luminance ≥250), near-black (blue, ≤5) or saturated color (amber, any channel ≥254 outside near-white). Percentages use the analysis raster. Inspect the full frame and estimated subject/background separately. A highlight warning can trigger at 2% of the subject or frame, or at 0.2% of the frame with a concentrated patch. Shadows use 5% or a concentrated 0.5%. A detected product backdrop is excluded from alarms and RGB percentages. Bright reflections and deliberate dark scenes can still trigger review.
+- Level estimates roll from long horizontal or vertical lines within 15°. Positive angles are clockwise. Use `rotationCorrectionDeg` for the reverse adjustment. Review starts at 1.5°. Weak or conflicting references can return null. Agreement is a geometric heuristic. A sloping roof can look like a horizon. Left/right vertical divergence ≥4° flags possible perspective distortion.
+- Subject marks the estimated foreground or visual saliency center. Thirds distance uses coordinates normalized by width and height. Edge contact is checked for isolated products. Optional `checkHeadroom` defaults to true and estimates clearance above the largest detected frontal face locally. Under 3% prompts review. It does not identify people. Hair, hats and profiles can mislead the estimate. Detail marks strong local edges, not camera AF points.
+- `photographyWarnings` and the summary counts `photographyReviewCount` and `photographyWarningCounts` are advisory and independent of grade, verdict and global exposure. The report filter also includes existing global over/underexposure alerts. Use the dataset for per-region measurements and CSV for key figures. Start a new run for this release.
+
+## Try it · v1.5
+
+Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.5` and the Console assigns a separate build number.
 
 Leave `imageUrls` set to `["example"]` to run four synthetic photos. Open **Image decisions** for per-photo scores or **Visual report** for previews. The sample incurs no image analysis events. The Actor ignores the example marker when you supply real images. Empty API input fails with a message.
 
@@ -65,12 +74,12 @@ Inputs are combined. Avoid sending the same image through multiple inputs. Each 
 
 1. Download the raw [workflow JSON](https://github.com/pw0501/photo-quality-culling-api/blob/main/workflows/photo-review.json) and choose **Import from File** in n8n.
 2. Replace the sample row with your own data or connect a feed returning the same fields. The manual workflow blocks the placeholder and accepts up to 50 photos per batch.
-3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.4. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
+3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.5. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
 4. Start with a small batch you are willing to pay for. The synchronous endpoint reads `OUTPUT`, a copy of `SUMMARY`. Partial and demo results stop the workflow. Download the CSV from the final node and review candidates before publishing. On timeout check the run in Apify before retrying to avoid duplicate charges.
 
 ## Interpret the checks
 
-In v1.4, a colored border is informational by default. The blue label has no penalty. Green indicates passed checks, amber marks items to review and red highlights focus, exposure or file errors. Quality scores retain a continuous resolution component. Listing rules never subtract points. A failed rule sends an otherwise eligible image to review. Check `complianceStatus`, `complianceIssues` and `qualityIssues` in each successful Dataset row.
+In v1.5, a colored border is informational by default. The blue label has no penalty. Green indicates passed checks, amber marks items to review and red highlights focus, exposure or file errors. Quality scores retain a continuous resolution component. Listing rules never subtract points. A failed rule sends an otherwise eligible image to review. Check `complianceStatus`, `complianceIssues` and `qualityIssues` in each successful Dataset row.
 
 The input form offers three independent switches. For a catalog requiring all three checks, include the following fields alongside your sources.
 

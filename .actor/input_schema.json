@@ -232,6 +232,12 @@
             "maximum": 2048,
             "default": 2048,
             "description": "ZIP download ceiling. Temporary disk space and run time may limit large batches. Individual photos are limited to 50 MiB."
+        },
+        "checkHeadroom": {
+            "title": "Estimate portrait headroom",
+            "description": "Use an offline frontal face detector to estimate space above the largest face. No identification. Turn off to skip portrait checks.",
+            "type": "boolean",
+            "default": true
         }
     }
 }
