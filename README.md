@@ -2,7 +2,7 @@
 
 Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-## Try it
+## Try it · v1.2
 
 Leave `imageUrls` set to `["example"]` to run four synthetic photos. Open **Image decisions** for per-photo scores or **Visual report** for previews. The sample incurs no image analysis events. The Actor ignores the example marker when you supply real images. Empty API input fails with a message.
 
@@ -51,27 +51,20 @@ Only **keep** photos qualify. Higher overall score wins, then sharpness, then in
 | Input | Format |
 | --- | --- |
 | `products` | JSON array with `sku`, optional `variantId`, and either `imageUrls` (array) or `imageUrl` (string) |
-| `productCsv` | Paste CSV or tab-separated Excel cells including headers `sku,variantId,imageUrl`. Use one URL per line. Export spreadsheets to CSV before use. |
+| `productCsv` | Paste CSV or tab-separated Excel cells including headers `sku,variantId,imageUrl`. Use one URL per line. |
+| `productWorkbook` | Upload one macro-free `.xlsx` or pass its HTTP(S) URL. Put `sku`, `imageUrl` and optional `variantId` in row 1 of the first sheet, within the first 32 columns. Use plain values, one photo per row. Format SKU codes as text to keep leading zeros. Up to 1,000 data rows, 5 MiB downloaded, 32 MiB expanded and 500 archive entries. |
 | `datasetId` | ID of an accessible Apify dataset with the same fields as products. The run needs read access. |
 | `imageUrls` | Direct HTTP(S) image or ZIP URLs for general audits. These share an ungrouped comparison pool. |
 | `uploadedFiles` | Local JPEG, PNG, WebP, TIFF, BMP or ZIP via Apify's file picker |
 
 Inputs are combined. Avoid sending the same image through multiple inputs. Each successfully analyzed occurrence counts separately. ZIPs belong in uploads or plain URLs. File labels and archive paths go to `SUMMARY.fileResults`. Only directly supplied image URLs appear in `keepUrls`, `reviewUrls`, `rejectUrls` and `bestInDuplicateGroupUrls`.
 
-### n8n example
+### n8n review workflow
 
-1. Read product rows from a spreadsheet or product feed. In a **Code** node, use **Run Once for All Items** with the mapping below. Each input item should already have its own candidate URLs.
-2. Pass the resulting JSON to **Run Actor** and wait for completion. From the run's default key-value store, read the record named `SUMMARY`.
-3. Use an **IF** node to send partial runs for review. Otherwise split `products` into items. Write `sku`, `variantId`, `suggestedMainUrl` and `needsReview` to a review sheet. Preserve existing published images.
-
-```js
-const products = $input.all().map(({ json }) => ({
-  sku: json.sku,
-  variantId: json.variantId,
-  imageUrls: json.imageUrls ?? [json.imageUrl]
-}))
-return [{ json: { products, mode: 'ecommerce', generateReport: false } }]
-```
+1. Download the raw [workflow JSON](https://github.com/pw0501/photo-quality-culling-api/blob/sku-quality-and-billing/workflows/photo-review.json) and choose **Import from File** in n8n.
+2. Replace the sample row with your own data or connect a feed returning the same fields. The manual workflow blocks the placeholder and accepts up to 50 photos per batch.
+3. In **Run Apify photo audit**, verify the Actor ID and that the default build is v1.2. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
+4. Start with a small batch you are willing to pay for. The synchronous endpoint reads `OUTPUT`, a copy of `SUMMARY`. Partial and demo results stop the workflow. Download the CSV from the final node and review candidates before publishing. On timeout check the run in Apify before retrying to avoid duplicate charges.
 
 ## Interpret the checks
 
@@ -81,11 +74,19 @@ return [{ json: { products, mode: 'ecommerce', generateReport: false } }]
 | ecommerce | 42 | 1000 × 1000 |
 | strict | 48 | 1920 × 1080 |
 
-Set positive `minSharpness`, `minWidth` or `minHeight` to override the defaults. Sharpness, exposure, noise, composition and color are heuristics. The ecommerce preset checks the outer 5% of the image. At least 85% of those pixels must have each RGB channel at 240 or above. This is a near-white border precheck. It does not measure product fill or guarantee marketplace approval. For a near-white border, exposure uses non-white pixels. Very light subjects can be ambiguous. Check `exposureScope` and the original image. The histogram covers the full frame.
+Use positive `minSharpness`, `minWidth` and `minHeight` to override preset defaults. Set `minExposureScore` to add an exposure score floor (default 0) and `maxNoiseLevel` to change the noise limit (default 45). Test thresholds on representative photos before automating decisions.
+
+In ecommerce mode the outer 5% of the frame is checked for near-white pixels. By default at least 85% (`minWhiteBackgroundPct`) must have all RGB channels at or above 240 (`whiteMinRgb`). The subject estimate separates light background connected to the edges from the foreground, retaining enclosed white details. Check `exposureScope` for estimated subject, frame or uncertain exposure. Histograms always cover the frame.
+
+- `subjectAreaPct` estimates foreground pixel coverage. `subjectBoxPct` measures the bounding rectangle as a percentage of frame area.
+- `productFillPct` is the larger of relative width and relative height. A box 80% wide and 50% tall gives 80% fill and 40% box area. Set `minProductFillPct` above 0 to flag small or unavailable estimates. The default 0 disables this extra check.
+- Pale subjects, shadows, crops and busy backgrounds can distort these estimates. Inspect uncertain results manually. These heuristics cannot guarantee marketplace approval.
+
+Identical file bytes share a `sha256` across the run, even across SKUs. `identicalFileCount` includes the first copy. Later occurrences have `isExactDuplicate: true` and contribute to `SUMMARY.exactDuplicateCount`. This does not delete files or change billing. Re-encoding can change the hash.
 
 Near duplicates use a 64-bit grayscale dHash plus color checks within each SKU and variant. `duplicateThreshold` defaults to 8. Zero requires identical hashes, which may still describe different images. Use `detectDuplicates: false` to disable grouping.
 
-The optional report includes up to 120 preview images, color analysis, editing suggestions and English, Traditional Chinese, Simplified Chinese and Japanese controls. Set `generateReport: false` to skip thumbnails and HTML. The report link is only available for runs that generate it. GPS extraction is off unless `includeGps` is true. Treat output URLs, previews and EXIF as private.
+The optional report includes pages of 12, 24 or 48 cards with up to 1,000 embedded previews per run, color analysis, editing suggestions and English, Traditional Chinese, Simplified Chinese and Japanese controls. Search and sorting cover all pages. The standalone file still includes the entire batch. Set `generateReport: false` to skip thumbnails and HTML. The report link is only available for runs that generate it. GPS extraction is off unless `includeGps` is true. Treat output URLs, previews and EXIF as private.
 
 ## Limits and billing
 
