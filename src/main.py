@@ -90,7 +90,7 @@ def _make_error_item(url: str, error_msg: str) -> dict[str, Any]:
         'overallScore': None,
         'qualityGrade': None,
         'issues': ['download_or_decode_error'],
-        'recommendations': ['Verify that the file/URL is a valid JPEG/PNG/WebP/TIFF image or ZIP archive.'],
+        'recommendations': [error_msg],
         'lightroomRecipe': None,
         'width': None,
         'height': None,
@@ -213,7 +213,7 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
                     item['archivePath'] = member.filename
                     rows.append(item)
                     successes += item['status'] == 'ok'
-                    if len(rows) % 10 == 0 or len(rows) == len(members):
+                    if len(rows) % 10 == 0 or len(rows) == len(members) or successes >= limit or len(rows) >= row_limit:
                         Actor.log.info('ZIP: %d/%d processed, %d remaining / 剩餘', len(rows), len(members), len(members) - len(rows))
                 skipped = len(members) - len(rows)
         else:

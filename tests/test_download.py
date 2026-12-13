@@ -47,16 +47,18 @@ def test_safe_download_errors(status):
 
 
 def test_stream_large_archive(tmp_path, monkeypatch):
-    # A real 840 MiB archive transferred in bounded blocks. Only two tiny images
-    # need decoding. The remaining bytes simulate a large sidecar.
+    # Pad valid JPEGs to exercise both the 840 MiB download and expanded-photo path.
     path = tmp_path / 'batch.zip'
     with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_STORED) as archive:
-        with archive.open('sidecar.bin', 'w') as writer:
-            chunk = bytes(MIB)
-            for _ in range(840):
-                writer.write(chunk)
-        for i, (_, raw) in enumerate(generate_example_images()[:2]):
-            archive.writestr(f'{i}.jpg', raw)
+        photo = generate_example_images()[0][1]
+        chunk = bytes(MIB)
+        for i in range(21):
+            with archive.open(f'{i}.jpg', 'w') as writer:
+                writer.write(photo)
+                for _ in range(40):
+                    writer.write(chunk)
+
+    monkeypatch.setenv("APIFY_TOKEN", "mock-only")
 
     class Stream(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -65,14 +67,17 @@ def test_stream_large_archive(tmp_path, monkeypatch):
                     yield block
 
     async def run():
-        transport = httpx.MockTransport(lambda r: httpx.Response(200, stream=Stream()))
+        def serve(request):
+            assert request.headers.get('authorization') == 'Bearer mock-only'
+            return httpx.Response(200, stream=Stream())
+        transport = httpx.MockTransport(serve)
         async with httpx.AsyncClient(transport=transport) as client:
             with await download(client, URL, upload=True) as f:
                 assert f.seek(0, io.SEEK_END) > 835 * MIB
                 f.seek(0)
                 rows, _, skipped = await main._process_source(
                     Source(URL, upload=True), f, main.AuditConfig(), 1000, 0, 1000)
-                assert skipped == 0 and len(rows) == 2
+                assert skipped == 0 and len(rows) == 21
                 assert all(row['status'] == 'ok' for row in rows)
             assert f.closed
     asyncio.run(run())

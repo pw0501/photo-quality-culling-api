@@ -1009,7 +1009,8 @@ def analyze_image_bytes(
     metrics = {'subjectAreaPct': None, 'subjectBoxPct': None, 'productFillPct': None}
     if config.mode == 'ecommerce' or config.min_fill_pct:
         foreground, metrics = _measure_product(analysis_rgb_arr)
-        if config.mode != 'ecommerce' or (metrics['productFillPct'] is None and not is_white_bg):
+        # Compliance thresholds should not change exposure or photographic scores.
+        if config.mode != 'ecommerce' or (metrics['productFillPct'] is None and foreground.mean() > 0.97):
             foreground = None
     exposure = _compute_exposure_and_histogram(
         analysis_rgb_arr, analysis_gray_arr, foreground=foreground,

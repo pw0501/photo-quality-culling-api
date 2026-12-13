@@ -237,3 +237,25 @@ def test_independent_rules(execute):
         assert checked['overallScore'] == item['overallScore']
         assert checked['complianceIssues'] == [issue]
         assert checked['verdict'] == 'review'
+
+def test_upload_access_denied_is_redacted(monkeypatch):
+    import httpx
+    url = 'https://api.apify.com/v2/key-value-stores/Example123/records/test.zip'
+    actor = Run({'uploadedFiles': [url]})
+    monkeypatch.setattr(main, 'Actor', actor)
+    monkeypatch.setenv('APIFY_TOKEN', 'test-only-secret')
+    original = httpx.AsyncClient
+    seen = []
+
+    def deny(request):
+        seen.append(request.headers.get('authorization'))
+        return httpx.Response(403)
+
+    monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: original(
+        **kwargs, transport=httpx.MockTransport(deny)))
+    with pytest.raises(RuntimeError, match='HTTP 403'):
+        asyncio.run(main.main())
+    assert seen == ['Bearer test-only-secret']
+    assert actor.rows[0]['url'] == 'test.zip'
+    assert 'test-only-secret' not in str(actor.store) and url not in str(actor.store)
+    assert not actor.events
