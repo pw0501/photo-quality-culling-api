@@ -218,14 +218,14 @@ def test_all_failed_run_preserves_diagnostics(monkeypatch, execute):
     summary = actor.store['SUMMARY']
     assert (summary['analyzedCount'], summary['rejectedCount'], summary['errorCount']) == (0, 0, 1)
     assert not actor.events
-    assert 'N/A</b> Reject' in actor.store['REPORT.html']
-    assert '讀取失敗 1' in actor.store['REPORT.html']
+    assert 'data-filter="reject" style="--tone:var(--reject)" aria-pressed="false"><span data-i18n="filterReject"></span><b>0</b><small>N/A</small>' in actor.store['REPORT.html']
+    assert 'data-i18n="errorLabel"></span> <b>1</b>' in actor.store['REPORT.html']
 
 
 def test_mixed_errors_and_rejects(execute):
     actor = execute({'imageUrls': ['https://test/0', 'https://test/2', 'https://test/bad']})
     assert actor.store['SUMMARY']['rejectedCount'] == 1
-    assert '50.0%</b> Reject' in actor.store['REPORT.html']
+    assert 'data-i18n="filterReject"></span><b>1</b><small>50.0%</small>' in actor.store['REPORT.html']
 
 
 def test_independent_rules(execute):

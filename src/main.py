@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from collections import Counter
 import io
 import hashlib
@@ -178,7 +179,11 @@ async def _process_source(source: Source, raw: Any, config: AuditConfig,
         if len(raw) > MAX_SINGLE_IMAGE_BYTES:
             raise ValueError('Image exceeds the 50 MiB limit.')
         with_preview = len(thumbs) < previews
-        result = await asyncio.to_thread(analyze_image_bytes, raw, name, config, with_preview)
+        # Spend the preview budget on small batches, keeping long reports bounded.
+        position = progress.index if progress else len(thumbs)
+        edge = 640 if position < 60 else 384 if position < 180 else 192
+        result = await asyncio.to_thread(analyze_image_bytes, raw, name,
+                                         replace(config, preview_edge=edge), with_preview)
         if isinstance(result, tuple):
             item, thumbs[name] = result
             return item
