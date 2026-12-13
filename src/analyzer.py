@@ -37,6 +37,7 @@ class AuditConfig:
     min_fill_pct: float = 0
     require_white: bool = False
     require_resolution: bool = False
+    preview_edge: int = 192
 
     def __post_init__(self) -> None:
         for value in (self.sharpness_min, self.min_exposure_score, self.max_noise,
@@ -1204,7 +1205,7 @@ def _score_photo(image_bytes, url, config, include_thumbnail, width, height,
     }
 
     if include_thumbnail:
-        return result, _make_thumbnail_data_uri(analysis_rgb, max_side=192, quality=68)
+        return result, _make_thumbnail_data_uri(analysis_rgb, max_side=config.preview_edge, quality=80 if config.preview_edge > 192 else 68)
     return result
 
 

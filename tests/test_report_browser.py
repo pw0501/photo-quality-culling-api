@@ -20,6 +20,10 @@ def test_report_navigation(tmp_path):
     try {
       const cards = get('cardGrid');
       verify(cards.children.length === 24, 'initial');
+      get('forwardPage').click();
+      verify(cards.firstElementChild.dataset.index === '25', 'bottom next');
+      get('backPage').click();
+      verify(cards.firstElementChild.dataset.index === '1', 'bottom previous');
       get('nextPage').click();
       verify(cards.firstElementChild.dataset.index === '25', 'next');
       get('pageSize').value='12';
@@ -46,3 +50,89 @@ def test_report_navigation(tmp_path):
                             text=True, capture_output=True, timeout=60)
     assert result.returncode == 0, result.stderr[-600:]
     assert "<body>report-ok" in result.stdout, result.stdout[-250:]
+
+
+def demo_report():
+    from src.samples import generate_example_images
+    from src.analyzer import analyze_image_bytes, AuditConfig
+    from PIL import Image
+    import io
+
+    rows, thumbs = [], {}
+    for i, (url, data) in enumerate(generate_example_images()):
+        if i == 1:
+            with Image.open(io.BytesIO(data)) as photo:
+                buf = io.BytesIO()
+                photo.crop((440, 0, 975, 800)).save(buf, 'JPEG', quality=95)
+                data = buf.getvalue()
+        row, thumbs[url] = analyze_image_bytes(data, url, AuditConfig(preview_edge=640), True)
+        rows.append(row)
+    summary = dict(mode='general', inputSourceCount=4, analyzedCount=4,
+                   averageOverallScore=sum(r['overallScore'] for r in rows) / 4,
+                   **{name: sum(r['verdict'] == val for r in rows) for name, val in
+                      [('keptCount', 'keep'), ('reviewCount', 'review'), ('rejectedCount', 'reject')]})
+    return build_html_report(rows, summary, thumbs, default_lang='zh-TW')
+
+
+def test_responsive_report(tmp_path):
+    import html
+    chrome = shutil.which('google-chrome') or shutil.which('chromium')
+    if not chrome:
+        pytest.skip('Chrome required for browser test')
+    # Resize the same iframe to exercise reflow without relying on Chrome's window minimum.
+    page = tmp_path / 'screen.html'
+    page.write_text('<!doctype html><iframe srcdoc="' + html.escape(demo_report()) + '"></iframe>' + """
+    <script>
+    window.onload = () => {
+      const frame = document.querySelector('iframe');
+      const d = frame.contentDocument;
+      const pick = s => d.querySelector(s);
+      const failures = new Set();
+      const check = (v,msg) => {if (!v) failures.add(msg);};
+      try {
+        const first = pick('.card');
+        check(first.querySelector('.analysis').hidden, 'initial collapse');
+        first.querySelector('.inspect').click();
+        check(!first.querySelector('.analysis').hidden, 'one expanded');
+        pick('#detailsToggle').click();
+        check(!pick('.analysis[hidden]'), 'all expanded');
+        for (const [w,h] of [[320,640],[390,844],[844,390],[768,1024],[1024,768],[1280,800],[2048,1152],[2560,1440]]) {
+          frame.width = w; frame.height = h;
+          void frame.offsetWidth;
+          for (const lang of ['en','zh-TW','zh-CN','ja']) {
+            pick('[data-lang="'+lang+'"]').click();
+            for (const size of ['small','medium','large']) {
+              pick('button[data-size="'+size+'"]').click();
+              const info = [w,h,lang,size].join('/');
+              check(d.documentElement.scrollWidth <= d.documentElement.clientWidth + 1, 'document '+info);
+              check(pick('#cardGrid').offsetWidth > d.documentElement.clientWidth*.88, 'wasted width '+info);
+              check(d.defaultView.getComputedStyle(pick('.preview-img')).objectFit === 'contain', 'fit '+info);
+              for (const el of d.querySelectorAll('.card,.tools,.tuning,.pager,.filters,.analysis,.card-foot,.mast')) {
+                check(el.scrollWidth <= el.clientWidth+2, 'overflow '+info+' '+el.className+' '+el.scrollWidth+'/'+el.clientWidth);
+              }
+            }
+          }
+          pick('.preview-wrap').click();
+          check(pick('#lightboxImg').getBoundingClientRect().bottom <= h, 'modal '+w);
+          pick('#lbCloseBtn').click();
+        }
+        pick('#fit').click();
+        check(d.defaultView.getComputedStyle(pick('.preview-img')).objectFit === 'cover', 'fill');
+        pick('#detailsToggle').click();
+        check(!pick('.analysis:not([hidden])'), 'collapse all');
+        pick('[data-filter="error"]').click();
+        check(!pick('#empty').hidden, 'zero matches');
+        document.body.textContent=failures.size ? 'failed '+[...failures].slice(0,8).join('; ') : 'layout-ok';
+      } catch(e) {document.body.textContent='failed '+e.message;}
+    };
+    </script>""", encoding='utf8')
+    result = subprocess.run([chrome, '--headless', '--disable-gpu', '--dump-dom',
+                             f'--user-data-dir={tmp_path / "profile"}', page.as_uri()],
+                            text=True, capture_output=True, timeout=90)
+    assert result.returncode == 0, result.stderr[-300:]
+    assert 'layout-ok</body>' in result.stdout, result.stdout[-700:]
+
+
+if __name__ == '__main__':
+    from pathlib import Path
+    Path('photo-review-demo.html').write_text(demo_report(), encoding='utf8')

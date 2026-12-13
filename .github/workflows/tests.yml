@@ -19,7 +19,23 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt pytest
+      - name: Install Chinese and Japanese fonts for browser tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
       - run: python -m pytest -q --tb=short
+      - name: Generate offline preview with built-in examples
+        run: PYTHONPATH=. python tests/test_report_browser.py
+      - name: Capture desktop and phone previews
+        run: |
+          google-chrome --headless --hide-scrollbars --disable-gpu --window-size=1440,780 --virtual-time-budget=1500 --screenshot=gallery.png "file://$PWD/photo-review-demo.html"
+          google-chrome --headless --hide-scrollbars --disable-gpu --window-size=390,844 --virtual-time-budget=1500 --screenshot=mobile.png "file://$PWD/photo-review-demo.html"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-review-demo
+          path: |
+            photo-review-demo.html
+            gallery.png
+            mobile.png
+          retention-days: 14
       - run: node tests/workflow.cjs
       - name: Import workflow in isolated n8n
         run: |

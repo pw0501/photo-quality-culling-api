@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import math
+from pathlib import Path
 from typing import Any
 
 
@@ -52,32 +53,6 @@ def _score_bar(key: str, label: str, val: float | None) -> str:
         f'<div class="subbar-head"><span data-i18n="{key}">{html.escape(label)}</span>'
         f'<strong style="color:{color}">{txt}</strong></div>'
         f'<div class="subbar-track"><div class="subbar-fill" style="width:{pct}%;background:{grad}"></div></div>'
-        f'</div>'
-    )
-
-
-def _render_score_ring(score: float | None, grade: str | None) -> str:
-    """Render a compact circular SVG score gauge for the top-right photo overlay."""
-    if not isinstance(score, (int, float)):
-        return '<div class="ring-pill"><span class="ring-err">ERR</span></div>'
-    pct = max(0.0, min(100.0, float(score)))
-    color = _score_color(pct)
-    r = 15.5
-    circ = 2.0 * math.pi * r
-    dash = round((pct / 100.0) * circ, 2)
-    g_txt = html.escape(str(grade or ''))
-    return (
-        f'<div class="ring-pill">'
-        f'<svg viewBox="0 0 38 38" class="ring-svg">'
-        f'<circle cx="19" cy="19" r="{r}" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="3.2" />'
-        f'<circle cx="19" cy="19" r="{r}" fill="none" stroke="{color}" stroke-width="3.2" '
-        f'stroke-linecap="round" stroke-dasharray="{dash} {circ:.2f}" transform="rotate(-90 19 19)" />'
-        f'<text x="19" y="22.5" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="800">{pct:.0f}</text>'
-        f'</svg>'
-        f'<div class="ring-meta">'
-        f'<span class="ring-grade" style="color:{color}">{g_txt}</span>'
-        f'<span class="ring-sub">{pct:.1f}</span>'
-        f'</div>'
         f'</div>'
     )
 
@@ -364,37 +339,17 @@ def build_html_report(
                 sim_str = f' {sim:.0f}%' if isinstance(sim, (int, float)) else ''
                 dup_badge = f'<span class="dup-copy" data-dup-copy="{gid}" data-sim="{html.escape(sim_str)}">Dup · {gid}{sim_str}</span>'
 
-        ring_html = _render_score_ring(score if isinstance(score, (int, float)) else None, grade)
-
         thumb_uri = thumbs.get(url)
         if thumb_uri:
             preview_html = (
-                f'<div class="preview-wrap" data-lb-idx="{idx - 1}">'
-                f'<img class="preview-img" src="{html.escape(thumb_uri)}" alt="{safe_url}" loading="lazy" />'
-                f'<div class="preview-top">'
-                f'<div class="top-left-pills">'
-                f'<span class="badge {_badge_class(verdict)}" data-verdict-badge="{html.escape(verdict)}">{html.escape(verdict.upper())}</span>'
-                f'{dup_badge}'
-                f'</div>'
-                f'{ring_html}'
-                f'</div>'
-                f'<div class="preview-hud">'
-                f'<span class="hud-exif">{exif_hud}</span>'
-                f'<span class="hud-res">{res_badge}</span>'
-                f'</div>'
-                f'</div>'
+                f'<button class="preview-wrap" data-lb-idx="{idx - 1}" aria-label="{short_name}">'
+                f'<img class="preview-img" src="{html.escape(thumb_uri)}" alt="{short_name}" loading="lazy" />'
+                f'<span class="frame-number">{idx:03d}</span></button>'
             )
         else:
-            preview_html = (
-                f'<div class="preview-wrap preview-empty">'
-                f'<span data-i18n="noPreview">No preview available</span>'
-                f'<div class="preview-top">'
-                f'<span class="badge {_badge_class(verdict)}" data-verdict-badge="{html.escape(verdict)}">{html.escape(verdict.upper())}</span>'
-                f'{ring_html}'
-                f'</div>'
-                f'</div>'
-            )
-
+            preview_html = '<div class="preview-wrap preview-empty" data-i18n="noPreview">No preview available</div>'
+        score_text = f'{score:.1f}' if isinstance(score, (int, float)) else '—'
+        camera = html.escape(str(item.get('cameraModel') or ''))
         issues_list = [str(iss) for iss in (item.get('issues') or [])]
         critical = {'download_or_decode_error', 'blurry', 'overexposed', 'underexposed'}
         issues_html = ''.join(
@@ -456,21 +411,25 @@ def build_html_report(
               {preview_html}
               <div class="card-body">
                 <div class="card-head">
-                  <div class="url-wrap">
-                    <span class="idx">#{idx}</span>
-                    <span class="url" title="{safe_url}">{short_name}</span>
-                  </div>
-                  <div class="head-actions">
-                    <button class="icon-btn copy-url" data-url="{safe_url}" title="Copy URL">⧉</button>
+                  <span class="url" title="{safe_url}">{short_name}</span>
+                  <span class="score">{score_text}<small>{html.escape(grade)}</small></span>
+                </div>
+                <div class="metadata"><span>{camera}</span><span>{res_badge}</span></div>
+                <div class="card-foot">
+                  <span class="badge {_badge_class(verdict)}" data-verdict-badge="{html.escape(verdict)}"></span>
+                  <div class="foot-actions">
+                    <button class="icon-btn copy-url" data-url="{safe_url}" aria-label="Copy" title="Copy"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9z M15 6V3H4v13h2"/></svg></button>
+                    <button class="inspect" aria-controls="stats-{idx}" aria-expanded="false"><span data-i18n="details"></span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
                   </div>
                 </div>
-                {details}
-                <div class="issues">{issues_html}</div>
-                <div class="subbars">{subbars_html}</div>
-                {hist_html}
-                {color_panel_html}
-                {recs_html}
                 {error_block}
+                <section class="analysis" hidden id="stats-{idx}">
+                  <div class="spec">{exif_hud}</div>
+                  {dup_badge}{details}
+                  <div class="issues">{issues_html}</div>
+                  <div class="subbars">{subbars_html}</div>
+                  {hist_html}{color_panel_html}{recs_html}
+                </section>
               </div>
             </article>
             """
@@ -554,383 +513,53 @@ def build_html_report(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Photo Quality &amp; Culling Studio Report</title>
-  <style>
-    :root {{
-      --bg: #050811;
-      --surface: rgba(15, 23, 42, 0.88);
-      --surface2: rgba(17, 28, 50, 0.85);
-      --surface3: #090f1f;
-      --border: rgba(51, 65, 85, 0.55);
-      --border-hi: rgba(148, 163, 184, 0.25);
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #10b981;
-      --cyan: #38bdf8;
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang HK", "Microsoft JhengHei", "Hiragino Sans", sans-serif;
-      background:
-        radial-gradient(ellipse 85% 40% at 50% -8%, rgba(16, 185, 129, 0.14), rgba(56, 189, 248, 0.06) 55%, transparent 80%),
-        var(--bg);
-      color: var(--text);
-      padding: 26px 22px 80px;
-      font-variant-numeric: tabular-nums;
-      min-height: 100vh;
-    }}
-    .wrap {{ max-width: 1280px; margin: 0 auto; }}
-    header {{
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 16px; margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
-    }}
-    .brand-row {{ display: flex; align-items: center; gap: 14px; }}
-    .brand-logo {{
-      width: 44px; height: 44px; border-radius: 12px;
-      background: linear-gradient(135deg, rgba(16,185,129,0.2), rgba(6,182,212,0.18));
-      border: 1px solid rgba(16,185,129,0.45);
-      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-      box-shadow: 0 8px 24px rgba(16, 185, 129, 0.18);
-    }}
-    .brand h1 {{ margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
-    .grade-chip {{
-      font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px;
-      background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35);
-    }}
-    .brand p {{ margin: 4px 0 0; font-size: 13px; color: var(--muted); }}
-    .header-controls {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
-    .action-btn {{
-      background: rgba(30, 41, 59, 0.75); color: #e2e8f0; border: 1px solid var(--border);
-      padding: 6px 12px; border-radius: 9px; font-size: 12px; font-weight: 600; cursor: pointer;
-      transition: all 0.15s ease;
-    }}
-    .action-btn:hover {{ border-color: var(--cyan); color: #fff; background: rgba(30, 41, 59, 1); }}
-    .lang-bar {{ display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 2px; }}
-    .lang-bar button {{
-      background: transparent; color: var(--muted); border: none; padding: 5px 10px;
-      border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 700; transition: all 0.15s ease;
-    }}
-    .lang-bar button.active {{ background: linear-gradient(135deg, #10b981, #06b6d4); color: #042f2e; }}
-    .mode-pill {{ background: rgba(15, 41, 66, 0.8); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; }}
-
-    .dist-wrap {{ margin-bottom: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; }}
-    .dist-head {{ display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }}
-    .dist-bar {{ display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: #1e293b; gap: 2px; }}
-    .dist-keep {{ background: linear-gradient(90deg, #059669, #34d399); }}
-    .dist-rev {{ background: linear-gradient(90deg, #d97706, #fbbf24); }}
-    .dist-rej {{ background: linear-gradient(90deg, #dc2626, #f87171); }}
-
-    .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin-bottom: 20px; }}
-    .kpi {{
-      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
-      padding: 14px 16px; position: relative; overflow: hidden; backdrop-filter: blur(8px);
-    }}
-    .kpi::before {{ content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--kpi-color, #334155); opacity: 0.85; }}
-    .kpi label {{ display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 5px; font-weight: 600; }}
-    .kpi-row {{ display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }}
-    .kpi strong {{ font-size: 27px; font-weight: 800; letter-spacing: -0.02em; }}
-    .kpi small {{ font-size: 11px; color: var(--muted); font-weight: 600; }}
-
-    .toolbar {{ display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }}
-    .filters {{ display: flex; gap: 7px; flex-wrap: wrap; }}
-    .filters button {{
-      background: var(--surface); color: var(--text); border: 1px solid var(--border);
-      padding: 7px 14px; border-radius: 999px; cursor: pointer; font-size: 12.5px; font-weight: 700;
-      transition: all 0.15s ease;
-    }}
-    .filters button:hover {{ border-color: var(--border-hi); }}
-    .filters button.active {{ background: var(--accent); color: #052e16; border-color: var(--accent); box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28); }}
-    .right-tools {{ display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }}
-    .search-input {{
-      background: var(--surface); color: var(--text); border: 1px solid var(--border);
-      padding: 7px 13px; border-radius: 10px; font-size: 12.5px; min-width: 210px; outline: none;
-    }}
-    .search-input:focus {{ border-color: var(--cyan); }}
-    .sort-select {{
-      background: var(--surface); color: var(--text); border: 1px solid var(--border);
-      padding: 7px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 600; outline: none;
-    }}
-
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(390px, 1fr)); gap: 20px; align-items: start; }}
-    .card {{
-      background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
-      overflow: hidden; display: flex; flex-direction: column;
-      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
-      transition: transform 0.2s ease, border-color 0.2s ease;
-      backdrop-filter: blur(10px);
-    }}
-    .card:hover {{ transform: translateY(-3px); border-color: var(--border-hi); }}
-    .verdict-border-keep {{ border-top: 2px solid rgba(16, 185, 129, 0.65); }}
-    .verdict-border-review {{ border-top: 2px solid rgba(245, 158, 11, 0.65); }}
-    .verdict-border-reject {{ border-top: 2px solid rgba(239, 68, 68, 0.65); }}
-
-    .preview-wrap {{
-      position: relative; width: 100%; aspect-ratio: 16 / 10; background: #020617;
-      overflow: hidden; cursor: zoom-in;
-    }}
-    .preview-empty {{ display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; cursor: default; }}
-    .preview-img {{ width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1); }}
-    .preview-wrap:hover .preview-img {{ transform: scale(1.04); }}
-    .preview-top {{
-      position: absolute; top: 10px; left: 10px; right: 10px;
-      display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none;
-    }}
-    .top-left-pills {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
-    .badge {{
-      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.05em;
-      backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    }}
-    .badge-keep {{ background: rgba(6, 78, 59, 0.9); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.35); }}
-    .badge-review {{ background: rgba(69, 26, 3, 0.9); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.35); }}
-    .badge-reject {{ background: rgba(69, 10, 10, 0.9); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.35); }}
-    .dup-best {{
-      background: rgba(30, 58, 138, 0.88); color: #93c5fd; border: 1px solid rgba(147, 197, 253, 0.35);
-      padding: 4px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; backdrop-filter: blur(8px);
-    }}
-    .dup-copy {{
-      background: rgba(30, 41, 59, 0.88); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3);
-      padding: 4px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 600; backdrop-filter: blur(8px);
-    }}
-    .ring-pill {{
-      display: flex; align-items: center; gap: 6px;
-      background: rgba(5, 8, 17, 0.82); border: 1px solid rgba(255,255,255,0.14);
-      padding: 4px 9px 4px 5px; border-radius: 999px; backdrop-filter: blur(8px);
-      box-shadow: 0 6px 16px rgba(0,0,0,0.4);
-    }}
-    .ring-svg {{ width: 34px; height: 34px; display: block; }}
-    .ring-meta {{ display: flex; flex-direction: column; line-height: 1.05; }}
-    .ring-grade {{ font-size: 12px; font-weight: 900; }}
-    .ring-sub {{ font-size: 9.5px; color: var(--muted); font-weight: 600; }}
-    .ring-err {{ font-size: 11px; font-weight: 800; color: #f87171; padding: 4px 6px; }}
-
-    .preview-hud {{
-      position: absolute; bottom: 0; left: 0; right: 0;
-      padding: 18px 12px 8px;
-      background: linear-gradient(to top, rgba(3, 7, 18, 0.92), rgba(3, 7, 18, 0.45) 65%, transparent);
-      display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none;
-    }}
-    .hud-exif {{ font-size: 11px; color: #e2e8f0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-    .hud-res {{
-      font-size: 10.5px; color: #cbd5e1; background: rgba(15, 23, 42, 0.78);
-      border: 1px solid rgba(255,255,255,0.14); padding: 2px 7px; border-radius: 6px; flex-shrink: 0;
-    }}
-
-    .card-body {{ padding: 15px 16px 16px; display: flex; flex-direction: column; gap: 11px; }}
-    .card-head {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; }}
-    .url-wrap {{ display: flex; align-items: center; gap: 7px; min-width: 0; }}
-    .idx {{
-      color: var(--cyan); background: rgba(56, 189, 248, 0.12); padding: 2px 7px;
-      border-radius: 6px; font-size: 11px; font-weight: 800; flex-shrink: 0;
-    }}
-    .url {{ font-size: 13.5px; font-weight: 700; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-    .icon-btn {{
-      background: rgba(30, 41, 59, 0.6); color: var(--muted); border: 1px solid var(--border);
-      width: 26px; height: 26px; border-radius: 7px; cursor: pointer; font-size: 12px;
-      display: inline-flex; align-items: center; justify-content: center; transition: all 0.15s;
-    }}
-    .icon-btn:hover {{ color: #fff; border-color: var(--cyan); }}
-
-    .issues {{ display: flex; gap: 6px; flex-wrap: wrap; }}
-    .issue-tag.advisory {{ color:#fcd34d; background:#422c11; border-color:#92400e; }}
-    .issue-tag.info {{ color:#93c5fd; background:#172d50; border-color:#285493; }}
-    .issue-tag {{ background: rgba(159, 18, 57, 0.28); border: 1px solid rgba(251, 113, 133, 0.32); color: #fda4af; font-size: 11px; font-weight: 700; padding: 2.5px 9px; border-radius: 999px; }}
-    .ok-tag {{ background: rgba(6, 78, 59, 0.38); border: 1px solid rgba(52, 211, 153, 0.32); color: #6ee7b7; font-size: 11px; font-weight: 700; padding: 2.5px 9px; border-radius: 999px; }}
-
-    .subbars {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px 12px; background: var(--surface2); padding: 11px 12px; border-radius: 12px; border: 1px solid var(--border); }}
-    .subbar-head {{ display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px; color: var(--muted); font-weight: 600; }}
-    .subbar-track {{ height: 5.5px; background: #090f1f; border-radius: 999px; overflow: hidden; }}
-    .subbar-fill {{ height: 100%; border-radius: 999px; }}
-
-    .hist-panel {{
-      display: grid; grid-template-columns: 155px 1fr; gap: 10px; align-items: stretch;
-      background: var(--surface3); border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px;
-    }}
-    .hist-box {{ display: flex; flex-direction: column; justify-content: space-between; }}
-    .hist-svg {{ width: 100%; height: 42px; display: block; border-bottom: 1px solid #1e293b; }}
-    .hist-axis {{ display: flex; justify-content: space-between; font-size: 9px; color: #64748b; font-weight: 700; letter-spacing: 0.06em; margin-top: 3px; }}
-    .tele-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 10px; }}
-    .tele-chip {{ display: flex; flex-direction: column; justify-content: center; }}
-    .tele-chip label {{ font-size: 9.5px; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; }}
-    .tele-chip strong {{ font-size: 11.5px; color: #e2e8f0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-
-    .color-panel {{
-      display: flex; gap: 13px; align-items: center; background: var(--surface3);
-      border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px;
-    }}
-    .wheel-col {{ display: flex; flex-direction: column; align-items: center; gap: 5px; flex-shrink: 0; width: 102px; }}
-    .wheel-ring {{
-      width: 94px; height: 94px; border-radius: 50%; position: relative;
-      background: conic-gradient(from 0deg, #ef4444, #f97316, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444);
-      box-shadow: inset 0 0 20px rgba(0,0,0,0.48), 0 0 0 2px #1e293b;
-    }}
-    .wheel-svg {{ width: 100%; height: 100%; display: block; }}
-    .harmony-pill {{
-      font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em;
-      color: #a5f3fc; background: rgba(8, 51, 68, 0.75); border: 1px solid rgba(34, 211, 238, 0.28);
-      padding: 2px 7px; border-radius: 999px; text-align: center;
-    }}
-    .wheel-legend {{ display: flex; gap: 6px; font-size: 9.5px; color: var(--muted); }}
-    .wheel-legend span {{ display: inline-flex; align-items: center; gap: 3px; }}
-    .leg-cur {{ width: 7px; height: 7px; border-radius: 50%; background: #fff; display: inline-block; }}
-    .leg-bg {{ width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; border: 1px solid #cbd5e1; display: inline-block; }}
-    .leg-tgt {{ width: 7px; height: 7px; border-radius: 50%; border: 1.5px dashed #38bdf8; display: inline-block; }}
-
-    .color-lines {{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4.5px; }}
-    .c-row {{ display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; }}
-    .c-label {{ color: var(--muted); font-weight: 600; }}
-    .c-val {{ display: inline-flex; align-items: center; gap: 5px; color: #f1f5f9; font-weight: 600; }}
-    .c-dot {{ width: 12px; height: 12px; border-radius: 3.5px; border: 1px solid rgba(255,255,255,0.3); display: inline-block; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }}
-    .copy-hex {{
-      font-size: 10px; color: #94a3b8; background: rgba(30,41,59,0.55); padding: 1px 5px;
-      border-radius: 4px; cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      transition: color 0.15s, background 0.15s;
-    }}
-    .copy-hex:hover {{ color: #fff; background: rgba(56,189,248,0.25); }}
-    .spectrum-wrap {{ margin-top: 3px; }}
-    .spectrum-bar {{ display: flex; height: 9px; border-radius: 5px; overflow: hidden; border: 1px solid rgba(255,255,255,0.16); cursor: pointer; }}
-    .spec-seg {{ height: 100%; display: block; transition: opacity 0.15s; }}
-    .spec-seg:hover {{ opacity: 0.82; }}
-    .grading-tip {{
-      margin-top: 3px; padding-top: 5px; border-top: 1px dashed #1e293b;
-      font-size: 11px; line-height: 1.42; color: #7dd3fc; font-weight: 500;
-    }}
-
-    .advice-box {{
-      background: linear-gradient(180deg, rgba(15, 23, 42, 0.95), rgba(11, 18, 34, 0.95));
-      border: 1px solid var(--border); border-left: 3px solid var(--cyan);
-      border-radius: 11px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px;
-    }}
-    .advice-head {{ display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }}
-    .advice-title {{ font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--cyan); font-weight: 800; }}
-    .focus-chip {{ font-size: 10px; font-weight: 700; color: #cbd5e1; background: rgba(30,41,59,0.75); padding: 2px 7px; border-radius: 999px; }}
-    .recipe-bar {{ display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }}
-    .recipe-lbl {{ font-size: 10px; color: var(--muted); font-weight: 700; margin-right: 2px; }}
-    .r-chip {{
-      font-size: 10px; font-weight: 700; color: #e2e8f0; background: rgba(30, 41, 59, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.22); padding: 2px 6.5px; border-radius: 5px;
-      display: inline-flex; align-items: center; gap: 4px;
-    }}
-    .r-dot {{ width: 7px; height: 7px; border-radius: 50%; display: inline-block; }}
-    .advice-box ul {{ margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4.5px; font-size: 12px; line-height: 1.48; color: #cbd5e1; }}
-
-    .err-box {{ background: #450a0a; color: #fecaca; font-size: 12px; padding: 8px 10px; border-radius: 8px; }}
-    .hidden {{ display: none !important; }}
-
-    .toast {{
-      position: fixed; bottom: 22px; right: 22px; background: #10b981; color: #042f2e;
-      padding: 9px 16px; border-radius: 10px; font-size: 12.5px; font-weight: 800;
-      box-shadow: 0 10px 25px rgba(0,0,0,0.45); opacity: 0; transform: translateY(10px);
-      pointer-events: none; transition: all 0.2s ease; z-index: 2000;
-    }}
-    .toast.show {{ opacity: 1; transform: translateY(0); }}
-
-    .modal {{
-      position: fixed; inset: 0; background: rgba(3, 6, 15, 0.92); backdrop-filter: blur(10px);
-      display: none; align-items: center; justify-content: center; flex-direction: column;
-      gap: 14px; padding: 24px; z-index: 1000;
-    }}
-    .modal.open {{ display: flex; }}
-    .lb-top {{ display: flex; justify-content: space-between; align-items: center; width: min(980px, 92vw); color: #e2e8f0; font-size: 13px; font-weight: 700; }}
-    .lb-stage {{ display: flex; align-items: center; gap: 14px; }}
-    .lb-nav {{
-      background: rgba(30,41,59,0.8); color: #fff; border: 1px solid var(--border);
-      width: 40px; height: 40px; border-radius: 50%; font-size: 18px; cursor: pointer;
-    }}
-    .lb-nav:hover {{ background: var(--accent); color: #052e16; }}
-    .modal img {{ max-width: 80vw; max-height: 76vh; border-radius: 14px; box-shadow: 0 24px 60px rgba(0,0,0,0.7); border: 1px solid var(--border); }}
-    .lb-meta {{ font-size: 12px; color: var(--muted); text-align: center; }}
-
-    @media (max-width: 600px) {{
-      .grid {{ grid-template-columns: 1fr; }}
-      .hist-panel {{ grid-template-columns: 1fr; }}
-      .subbars {{ grid-template-columns: repeat(2, 1fr); }}
-    }}
-  </style>
+  <style>{Path(__file__).with_name('studio.css').read_text(encoding='utf8')}</style>
 </head>
 <body>
   <div class="wrap">
     <header>
-      <div class="brand-row">
-        <div class="brand-logo" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
-            <circle cx="14" cy="14" r="11" stroke="#10b981" stroke-width="2.2" />
-            <circle cx="14" cy="14" r="7.2" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3 2" />
-            <path d="M10.2 14.3L12.8 16.9L18.2 11.4" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </div>
-        <div class="brand">
-          <h1>
-            <span data-i18n="title">Photo Quality &amp; Culling Studio</span>
-            <span class="grade-chip"><span data-i18n="batchGrade">GRADE</span> {batch_grade}</span>
-          </h1>
-          <p data-i18n="subtitle">Saliency focus, RGB histogram, 360° color harmony wheel, Lightroom recipes &amp; burst duplicate culling</p>
-        </div>
+      <div class="brand">
+        <svg aria-hidden="true" class="brand-mark" viewBox="0 0 40 40" stroke="currentColor" fill="none" stroke-width="1.8"><circle cx="20" cy="20" r="18"/><path transform="rotate(0 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(60 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(120 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(180 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(240 20 20)" d="M2 20 L16 13.07 L24 13.07" /><path transform="rotate(300 20 20)" d="M2 20 L16 13.07 L24 13.07" /></svg>
+        <div><strong>PHOTO QA</strong><small>CONTACT SHEET</small></div>
       </div>
-      <div class="header-controls">
-        <button class="action-btn" id="copyKeepBtn" data-i18n="btnCopyKeep">Copy Keep URLs</button>
-        <button class="action-btn" id="exportCsvBtn" data-i18n="btnExportCsv">Export CSV</button>
+      <div class="actions">
+        <button id="copyKeepBtn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9z M15 6V3H4v13h2"/></svg><span data-i18n="btnCopyKeep"></span></button>
+        <button id="exportCsvBtn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span data-i18n="btnExportCsv"></span></button>
         <div class="lang-bar" id="langBar" role="group" aria-label="Language">
-          <button data-lang="en">EN</button>
-          <button data-lang="zh-TW">繁中</button>
-          <button data-lang="zh-CN">简中</button>
-          <button data-lang="ja">日本語</button>
+          <button data-lang="en">EN</button><button data-lang="zh-TW">繁中</button>
+          <button data-lang="zh-CN">简中</button><button data-lang="ja">日本語</button>
         </div>
-        <span class="mode-pill"><span data-i18n="modeLabel">MODE</span>: {mode}</span>
       </div>
     </header>
     {partial_notice}
-
-    <div class="dist-wrap">
-      <div class="dist-head">
-        <span data-i18n="distTitle">Batch Quality Distribution</span>
-        <span><b style="color:#34d399">{percent(keep_pct)}</b> Keep · <b style="color:#fbbf24">{percent(rev_pct)}</b> Review · <b style="color:#f87171">{percent(rej_pct)}</b> Reject</span>
+    <section class="mast">
+      <div><h1 data-i18n="title"></h1>
+        <div class="byline" id="processingCounts">
+          <span class="mode">{mode}</span>
+          <span><span data-i18n="inputLabel"></span> <b>{sources}</b></span>
+          <span><span data-i18n="doneLabel"></span> <b>{total}</b></span>
+          <span><span data-i18n="errorLabel"></span> <b>{errors}</b></span>
+        </div>
       </div>
-      <div class="dist-bar">
-        <div class="dist-keep" style="width:{keep_pct}%"></div>
-        <div class="dist-rev" style="width:{rev_pct}%"></div>
-        <div class="dist-rej" style="width:{rej_pct}%"></div>
-      </div>
-    </div>
-
-    <p style="color:#cbd5e1" id="processingCounts">Inputs / 輸入 {sources} · Analyzed / 已分析 {total} · Errors / 讀取失敗 {errors}</p>
-    <section class="kpis">
-      <div class="kpi" style="--kpi-color:#38bdf8">
-        <label data-i18n="kpiTotal">Total Audited</label>
-        <div class="kpi-row"><strong>{total}</strong><small>{mode}</small></div>
-      </div>
-      <div class="kpi" style="--kpi-color:#10b981">
-        <label data-i18n="kpiKeep">Keep (Publish)</label>
-        <div class="kpi-row"><strong style="color:#10b981">{kept}</strong><small>{percent(keep_pct)}</small></div>
-      </div>
-      <div class="kpi" style="--kpi-color:#f59e0b">
-        <label data-i18n="kpiReview">Review</label>
-        <div class="kpi-row"><strong style="color:#f59e0b">{review}</strong><small>{percent(rev_pct)}</small></div>
-      </div>
-      <div class="kpi" style="--kpi-color:#ef4444">
-        <label data-i18n="kpiReject">Reject (Cull)</label>
-        <div class="kpi-row"><strong style="color:#ef4444">{rejected}</strong><small>{percent(rej_pct)}</small></div>
-      </div>
-      <div class="kpi" style="--kpi-color:#818cf8">
-        <label data-i18n="kpiDup">Burst Clusters</label>
-        <div class="kpi-row"><strong style="color:#818cf8">{dup_groups}</strong><small data-i18n="dHashSub">64-bit dHash</small></div>
-      </div>
-      <div class="kpi" style="--kpi-color:#34d399">
-        <label data-i18n="kpiAvg">Avg Quality</label>
-        <div class="kpi-row"><strong>{avg_score_txt}</strong><small>{batch_grade}</small></div>
-      </div>
+      <div class="average"><div><small data-i18n="kpiAvg"></small><b>{avg_score_txt}</b></div>
+        <em style="--value:{avg_score or 0}%">{batch_grade}</em></div>
     </section>
-
+    <nav class="filters" aria-label="Photo filters">
+      <button data-filter="all" style="--tone:var(--gold)" aria-pressed="true" class="active"><span data-i18n="filterAll"></span><b>{len(items)}</b></button>
+      <button data-filter="keep" style="--tone:var(--keep)" aria-pressed="false"><span data-i18n="filterKeep"></span><b>{kept}</b><small>{percent(keep_pct)}</small></button>
+      <button data-filter="review" style="--tone:var(--review)" aria-pressed="false"><span data-i18n="filterReview"></span><b>{review}</b><small>{percent(rev_pct)}</small></button>
+      <button data-filter="reject" style="--tone:var(--reject)" aria-pressed="false"><span data-i18n="filterReject"></span><b>{rejected}</b><small>{percent(rej_pct)}</small></button>
+      <button data-filter="dup" style="--tone:var(--dup)" aria-pressed="false"><span data-i18n="filterDup"></span><b>{dup_groups}</b></button>
+      <button data-filter="error" style="--tone:var(--muted)" aria-pressed="false"><span data-i18n="errorLabel"></span><b>{sum(i.get('verdict') == 'error' for i in items)}</b></button>
+    </nav>
+    <div class="dist" aria-hidden="true">
+      <i style="width:{keep_pct}%;background:var(--keep)"></i>
+      <i style="width:{rev_pct}%;background:var(--review)"></i>
+      <i style="width:{rej_pct}%;background:var(--reject)"></i>
+    </div>
     <div class="toolbar">
-      <nav class="filters">
-        <button class="active" data-filter="all">All ({len(items)})</button>
-        <button data-filter="keep">Keep ({kept})</button>
-        <button data-filter="review">Review ({review})</button>
-        <button data-filter="reject">Reject ({rejected})</button>
-        <button data-filter="error">Errors / 錯誤 ({sum(i.get("verdict") == "error" for i in items)})</button>
-        <button data-filter="dup">★ Bursts</button>
-      </nav>
-      <div class="right-tools">
-        <input type="search" id="searchInput" class="search-input" placeholder="Search filename, camera, issue..." />
+      <div class="tools">
+        <label class="search"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0"/></svg><input type="search" id="searchInput" aria-label="Search photos"/></label>
         <select class="sort-select" id="sortSelect">
           <option value="index" data-i18n="sortOrig">Sort: Original Order</option>
           <option value="score-desc" data-i18n="sortHigh">Sort: Highest Score</option>
@@ -938,24 +567,36 @@ def build_html_report(
           <option value="sharp-desc" data-i18n="sortSharp">Sort: Sharpest First</option>
           <option value="exp-desc" data-i18n="sortExp">Sort: Best Exposure</option>
         </select>
+        <button id="fit" aria-pressed="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 8h10v8H7z"/></svg><span data-i18n="fitLabel"></span></button>
+        <button id="detailsToggle" aria-pressed="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9m6 10V4m6 15v-7m5 7V7"/></svg><span data-i18n="showStats"></span></button>
+      </div>
+      <div class="tuning">
+        <div class="view" role="group" aria-label="Preview size">
+          <button data-size="small" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="0.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="5.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="10.80" width="3.40" height="3.40" rx=".7"/><rect x="0.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="5.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="10.80" y="15.80" width="3.40" height="3.40" rx=".7"/><rect x="15.80" y="15.80" width="3.40" height="3.40" rx=".7"/></svg></button>
+          <button data-size="medium" aria-pressed="true"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="0.80" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="7.47" width="5.07" height="5.07" rx=".7"/><rect x="0.80" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="7.47" y="14.13" width="5.07" height="5.07" rx=".7"/><rect x="14.13" y="14.13" width="5.07" height="5.07" rx=".7"/></svg></button>
+          <button data-size="large" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="0.80" y="0.80" width="8.40" height="8.40" rx=".7"/><rect x="10.80" y="0.80" width="8.40" height="8.40" rx=".7"/><rect x="0.80" y="10.80" width="8.40" height="8.40" rx=".7"/><rect x="10.80" y="10.80" width="8.40" height="8.40" rx=".7"/></svg></button>
+        </div>
+        <nav class="pager" aria-label="Pages">
+          <select id="pageSize" aria-label="Photos per page"><option>12</option><option selected>24</option><option>48</option></select>
+          <button id="prevPage" aria-label="Previous">‹</button><output id="pageStatus" aria-live="polite"></output>
+          <button id="nextPage" aria-label="Next">›</button>
+        </nav>
       </div>
     </div>
-
-    <nav class="header-controls" aria-label="Pages" style="margin:1rem 0">
-      <button class="action-btn" id="prevPage" aria-label="Previous page">←</button>
-      <output id="pageStatus" aria-live="polite"></output>
-      <button class="action-btn" id="nextPage" aria-label="Next page">→</button>
-      <select id="pageSize" aria-label="Photos per page">
-        <option>12</option><option selected>24</option><option>48</option>
-      </select>
-    </nav>
+    <div id="empty" data-i18n="emptyLabel" hidden></div>
     <main class="grid" id="cardGrid"></main>
+    <nav id="bottomPager" aria-label="Pages" hidden>
+      <button id="backTop" aria-label="Back to top">↑</button>
+      <button id="backPage" aria-label="Previous">‹</button>
+      <span id="pageNumber"></span>
+      <button id="forwardPage" aria-label="Next">›</button>
+    </nav>
     <template id="cardSource">{card_source}</template>
   </div>
 
   <div class="toast" id="toast">Copied!</div>
 
-  <div class="modal" id="lightbox">
+  <div class="modal" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightboxCaption">
     <div class="lb-top">
       <span id="lightboxCaption"></span>
       <button class="action-btn" id="lbCloseBtn">✕ ESC</button>
@@ -973,13 +614,12 @@ def build_html_report(
 
     const I18N = {{
       'en': {{
-        title: 'Photo Quality & Culling Studio',
-        subtitle: 'Saliency focus, RGB histogram, 360° color harmony wheel, Lightroom recipes & burst duplicate culling',
+        title: 'Photo review', inputLabel: 'Inputs', doneLabel: 'Analyzed', errorLabel: 'Errors', fitLabel: 'Fill', showStats: 'Analysis', details: 'Details', emptyLabel: 'No matching photos', small: 'Compact', medium: 'Standard', large: 'Large',
         batchGrade: 'GRADE', modeLabel: 'MODE', distTitle: 'Batch Quality Distribution',
-        btnCopyKeep: 'Copy Keep URLs', btnExportCsv: 'Export CSV',
+        btnCopyKeep: 'Copy keep list', btnExportCsv: 'Export CSV',
         kpiTotal: 'Total Audited', kpiKeep: 'Keep (Publish)', kpiReview: 'Review', kpiReject: 'Reject (Cull)',
         kpiDup: 'Burst Clusters', kpiAvg: 'Avg Quality', dHashSub: '64-bit dHash',
-        filterAll: 'All', filterKeep: 'Keep', filterReview: 'Review', filterReject: 'Reject', filterDup: '★ Bursts',
+        filterAll: 'All', filterKeep: 'Keep', filterReview: 'Review', filterReject: 'Reject', filterDup: 'Burst groups',
         searchPlaceholder: 'Search filename, camera, issue...',
         sortOrig: 'Sort: Original Order', sortHigh: 'Sort: Highest Score', sortLow: 'Sort: Lowest Score',
         sortSharp: 'Sort: Sharpest First', sortExp: 'Sort: Best Exposure',
@@ -1052,13 +692,12 @@ def build_html_report(
         }}
       }},
       'zh-TW': {{
-        title: '相片質素與自動篩片工作室',
-        subtitle: '主體對焦識別、RGB 直方圖、360° 色彩和諧色輪盤、Lightroom 修圖參數及連拍重複篩選',
+        title: '相片審閱', inputLabel: '輸入', doneLabel: '已分析', errorLabel: '讀取失敗', fitLabel: '填滿相框', showStats: '全部分析', details: '詳細分析', emptyLabel: '沒有符合條件的相片', small: '緊密', medium: '標準', large: '大圖',
         batchGrade: '總評級', modeLabel: '模式', distTitle: '批次質素分佈比例',
         btnCopyKeep: '複製保留清單', btnExportCsv: '匯出 CSV',
         kpiTotal: '審核總數', kpiKeep: '保留 (可發佈)', kpiReview: '待覆核', kpiReject: '淘汰 (篩走)',
         kpiDup: '連拍重複組', kpiAvg: '平均質素分', dHashSub: '64-bit 感知哈希',
-        filterAll: '全部', filterKeep: '保留', filterReview: '待覆核', filterReject: '淘汰', filterDup: '★ 連拍組',
+        filterAll: '全部', filterKeep: '保留', filterReview: '待覆核', filterReject: '淘汰', filterDup: '連拍組',
         searchPlaceholder: '搜尋檔名、相機型號、問題標籤...',
         sortOrig: '排序：原始順序', sortHigh: '排序：最高分優先', sortLow: '排序：最低分優先',
         sortSharp: '排序：最銳利優先', sortExp: '排序：最佳曝光優先',
@@ -1131,13 +770,12 @@ def build_html_report(
         }}
       }},
       'zh-CN': {{
-        title: '照片质量与自动筛片工作室',
-        subtitle: '主体对焦识别、RGB 直方图、360° 色彩和谐色轮盘、Lightroom 修图参数及连拍重复筛选',
+        title: '照片审阅', inputLabel: '输入', doneLabel: '已分析', errorLabel: '读取失败', fitLabel: '填满相框', showStats: '全部分析', details: '详细分析', emptyLabel: '没有符合条件的照片', small: '紧凑', medium: '标准', large: '大图',
         batchGrade: '总评级', modeLabel: '模式', distTitle: '批次质量分布比例',
         btnCopyKeep: '复制保留清单', btnExportCsv: '导出 CSV',
         kpiTotal: '审核总数', kpiKeep: '保留 (可发布)', kpiReview: '待复核', kpiReject: '淘汰 (剔除)',
         kpiDup: '连拍重复组', kpiAvg: '平均质量分', dHashSub: '64-bit 感知哈希',
-        filterAll: '全部', filterKeep: '保留', filterReview: '待复核', filterReject: '淘汰', filterDup: '★ 连拍组',
+        filterAll: '全部', filterKeep: '保留', filterReview: '待复核', filterReject: '淘汰', filterDup: '连拍组',
         searchPlaceholder: '搜索文件名、相机型号、问题标签...',
         sortOrig: '排序：原始顺序', sortHigh: '排序：最高分优先', sortLow: '排序：最低分优先',
         sortSharp: '排序：最清晰优先', sortExp: '排序：最佳曝光优先',
@@ -1210,13 +848,12 @@ def build_html_report(
         }}
       }},
       'ja': {{
-        title: '写真品質・自動セレクトスタジオ',
-        subtitle: '被写体フォーカス認識・RGBヒストグラム・360°カラーホイール・Lightroom現像レシピ・連写重複選別',
+        title: '写真レビュー', inputLabel: '入力', doneLabel: '分析済み', errorLabel: 'エラー', fitLabel: '枠に合わせる', showStats: '全ての分析', details: '分析詳細', emptyLabel: '該当する写真はありません', small: '小', medium: '標準', large: '大',
         batchGrade: '総合評価', modeLabel: 'モード', distTitle: 'バッチ品質分布',
-        btnCopyKeep: '採用URLをコピー', btnExportCsv: 'CSV出力',
+        btnCopyKeep: '採用リストをコピー', btnExportCsv: 'CSV出力',
         kpiTotal: '監査枚数', kpiKeep: '採用 (公開可)', kpiReview: '要確認', kpiReject: '不採用 (除外)',
         kpiDup: '連写グループ', kpiAvg: '平均スコア', dHashSub: '64-bit dHash',
-        filterAll: 'すべて', filterKeep: '採用', filterReview: '要確認', filterReject: '不採用', filterDup: '★ 連写組',
+        filterAll: 'すべて', filterKeep: '採用', filterReview: '要確認', filterReject: '不採用', filterDup: '連写グループ',
         searchPlaceholder: 'ファイル名・カメラ・課題で検索...',
         sortOrig: '並び替え：元の順', sortHigh: '並び替え：高スコア順', sortLow: '並び替え：低スコア順',
         sortSharp: '並び替え：シャープ順', sortExp: '並び替え：適正露出順',
@@ -1317,21 +954,13 @@ def build_html_report(
       const searchEl = document.getElementById('searchInput');
       if (searchEl && t.searchPlaceholder) searchEl.placeholder = t.searchPlaceholder;
 
-      const c = REPORT_DATA.counts;
-      const filterLabels = {{
-        all: `${{t.filterAll}} (${{c.all}})`,
-        keep: `${{t.filterKeep}} (${{c.keep}})`,
-        review: `${{t.filterReview}} (${{c.review}})`,
-        reject: `${{t.filterReject}} (${{c.reject}})`,
-        dup: `${{t.filterDup}} (${{c.dup}})`
-      }};
-      document.querySelectorAll('.filters button').forEach(b => {{
-        if (filterLabels[b.dataset.filter]) b.textContent = filterLabels[b.dataset.filter];
+      document.querySelectorAll('.view button').forEach(b => {{
+        b.title = t[b.dataset.size];
+        b.setAttribute('aria-label', b.title);
       }});
-
       document.querySelectorAll('[data-verdict-badge]').forEach(el => {{
         const v = el.dataset.verdictBadge;
-        el.textContent = t.verdicts[v] || v.toUpperCase();
+        el.textContent = ({{keep:t.filterKeep, review:t.filterReview, reject:t.filterReject, error:t.errorLabel}})[v] || v;
       }});
       document.querySelectorAll('[data-exp-status]').forEach(el => {{
         const s = el.dataset.expStatus;
@@ -1387,6 +1016,28 @@ def build_html_report(
     const perPage = document.getElementById('pageSize');
     const prev = document.getElementById('prevPage');
     const next = document.getElementById('nextPage');
+    const wrap = document.querySelector('.wrap');
+    const expand = document.getElementById('detailsToggle');
+    function showAnalysis(card, value) {{
+      card.querySelector('.analysis').hidden = !value;
+      card.querySelector('.inspect').setAttribute('aria-expanded', String(value));
+    }}
+    cards.forEach(card => card.querySelector('.inspect').onclick = () => {{
+      showAnalysis(card, card.querySelector('.analysis').hidden);
+      expand.setAttribute('aria-pressed', String(cards.every(c => !c.querySelector('.analysis').hidden)));
+    }});
+    expand.onclick = () => {{
+      const show = expand.getAttribute('aria-pressed') !== 'true';
+      expand.setAttribute('aria-pressed', String(show));
+      cards.forEach(c => showAnalysis(c, show));
+    }};
+    document.querySelectorAll('.view button').forEach(b => b.onclick = () => {{
+      wrap.dataset.size = b.dataset.size;
+      document.querySelectorAll('.view button').forEach(other => other.setAttribute('aria-pressed', String(other === b)));
+    }});
+    document.getElementById('fit').onclick = e => {{
+      e.currentTarget.setAttribute('aria-pressed', String(wrap.classList.toggle('fill')));
+    }};
     let page = 0;
     let matches = [];
     function renderPage() {{
@@ -1396,9 +1047,22 @@ def build_html_report(
       grid.replaceChildren(...matches.slice(page * size, (page + 1) * size));
       prev.disabled = page === 0;
       next.disabled = page + 1 >= pages;
-      document.getElementById('pageStatus').textContent = (pages ? page + 1 : 0) + ' / ' + pages + ' · ' + matches.length;
+      document.getElementById('pageStatus').textContent = (pages ? page + 1 : 0) + ' / ' + pages;
+      document.getElementById('bottomPager').hidden = pages <= 1;
+      document.getElementById('pageNumber').textContent = document.getElementById('pageStatus').textContent;
+      document.getElementById('backPage').disabled = prev.disabled;
+      document.getElementById('forwardPage').disabled = next.disabled;
+      document.getElementById('empty').hidden = matches.length > 0;
       applyLang(currentLang);
     }}
+    document.getElementById('backTop').onclick = () => window.scrollTo(0,0);
+    function turnPage(button) {{
+      button.click();
+      document.querySelector('.toolbar').scrollIntoView();
+      button.focus({{preventScroll:true}});
+    }}
+    document.getElementById('backPage').onclick = () => turnPage(prev);
+    document.getElementById('forwardPage').onclick = () => turnPage(next);
     prev.onclick = () => {{ page--; renderPage(); }};
     next.onclick = () => {{ page++; renderPage(); }};
     perPage.onchange = () => {{ page = 0; renderPage(); }};
@@ -1425,6 +1089,7 @@ def build_html_report(
         document.querySelectorAll('.filters button').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         activeFilter = btn.dataset.filter;
+        document.querySelectorAll('.filters button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
         refreshVisibility();
       }});
     }});
@@ -1460,7 +1125,8 @@ def build_html_report(
     }});
 
     document.getElementById('copyKeepBtn').addEventListener('click', () => {{
-      const text = (REPORT_DATA.keepUrls || []).join('\\n');
+      const text = REPORT_DATA.items.filter(it => it.verdict === 'keep').map(it => it.url).join('\\n');
+      if (!text) return showToast(I18N[currentLang].emptyLabel);
       navigator.clipboard?.writeText(text);
       showToast();
     }});
@@ -1493,6 +1159,19 @@ def build_html_report(
       const exifParts = [cur.cameraModel, cur.lensModel, cur.focalLengthMm ? cur.focalLengthMm + 'mm' : null, cur.fNumber ? 'f/' + cur.fNumber : null, cur.shutterSpeed, cur.iso ? 'ISO ' + cur.iso : null].filter(Boolean);
       modalMeta.textContent = exifParts.join(' · ') || cur.url;
       modal.classList.add('open');
+      wrap.inert = true;
+      document.getElementById('lbCloseBtn').focus();
+    }}
+
+    function closeLightbox() {{
+      modal.classList.remove('open');
+      wrap.inert = false;
+      const pos = matches.indexOf(cardsByIndex[lbIndex]);
+      if (pos >= 0) {{
+        page = Math.floor(pos / Number(perPage.value));
+        renderPage();
+        cardsByIndex[lbIndex].querySelector('.preview-wrap').focus();
+      }}
     }}
 
     function stepLightbox(dir) {{
@@ -1503,16 +1182,27 @@ def build_html_report(
       openLightbox(nextIdx);
     }}
 
+    let touchStart = null;
+    modal.addEventListener('touchstart', e => {{
+      touchStart = e.touches.length === 1 ? e.touches[0] : null;
+    }}, {{passive:true}});
+    modal.addEventListener('touchend', e => {{
+      if (!touchStart || e.touches.length) return;
+      const dx = e.changedTouches[0].clientX - touchStart.clientX;
+      const dy = e.changedTouches[0].clientY - touchStart.clientY;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy)*1.5) stepLightbox(dx < 0 ? 1 : -1);
+      touchStart = null;
+    }});
     source.querySelectorAll('.preview-wrap[data-lb-idx]').forEach(el => {{
       el.addEventListener('click', () => openLightbox(parseInt(el.dataset.lbIdx, 10)));
     }});
     document.getElementById('lbPrev').addEventListener('click', (e) => {{ e.stopPropagation(); stepLightbox(-1); }});
     document.getElementById('lbNext').addEventListener('click', (e) => {{ e.stopPropagation(); stepLightbox(1); }});
-    document.getElementById('lbCloseBtn').addEventListener('click', () => modal.classList.remove('open'));
-    modal.addEventListener('click', (e) => {{ if (e.target === modal) modal.classList.remove('open'); }});
+    document.getElementById('lbCloseBtn').addEventListener('click', () => closeLightbox());
+    modal.addEventListener('click', (e) => {{ if (e.target === modal) closeLightbox(); }});
     document.addEventListener('keydown', (e) => {{
       if (!modal.classList.contains('open')) return;
-      if (e.key === 'Escape') modal.classList.remove('open');
+      if (e.key === 'Escape') closeLightbox();
       if (e.key === 'ArrowLeft') stepLightbox(-1);
       if (e.key === 'ArrowRight') stepLightbox(1);
     }});
