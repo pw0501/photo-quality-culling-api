@@ -1,4 +1,5 @@
 """Stream sources into temporary storage. Only Apify record uploads get run credentials."""
+import asyncio
 import os
 import re
 import shutil
@@ -7,8 +8,26 @@ import zipfile
 
 import httpx
 
+from .memory import release_cache
+
 MIB = 1024 * 1024
 RECORD = re.compile(r"https://api\.apify\.com/v2/key-value-stores/[a-zA-Z0-9]+/records/[^/?#\\]+")
+
+
+def validate_upload_selection(data):
+    stores = data.get('uploadStoreIds') or []
+    if not isinstance(stores, list) or not all(isinstance(s, str) for s in stores):
+        raise ValueError('Choose private upload stores from the storage picker.')
+    if not stores:
+        return  # Public or signed links and Actor-owned stores need no picker.
+    uploads = data.get('uploadedFiles') or []
+    if isinstance(uploads, str):
+        uploads = [uploads]
+    for url in [*uploads, data.get('productWorkbook')]:
+        if url and RECORD.fullmatch(url):
+            store = url.split('/')[5]
+            if store not in stores:
+                raise ValueError('Select the matching Private upload store / 請選取上載連結對應的私人儲存區')
 
 
 def upload_headers(url, upload):
@@ -50,9 +69,13 @@ async def download(client, url, max_bytes=2048 * MIB, *, upload=False, workbook=
                     if f.tell() == 0 and not workbook and not block.startswith(b"PK"):
                         limit = min(limit, 50 * MIB)
                     f.write(block)
+                    if f.tell() % (64 * MIB) == 0:
+                        await asyncio.to_thread(release_cache, f)
             finally:
                 if response is not first:
                     await response.aclose()
+        if f.tell() >= 32 * MIB:
+            await asyncio.to_thread(release_cache, f)
         f.seek(0)
         if workbook:
             result = f.read()
@@ -68,7 +91,7 @@ def describe_error(exc):
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         if code in (401, 403):
-            return f"HTTP {code}: access denied. Verify upload permissions / 存取被拒，請檢查檔案授權或重新上載"
+            return f"HTTP {code}: access denied. For Apify uploads, select Private upload stores (read only) / 請選取對應的私人上載儲存區"
         return f"HTTP {code}: file download failed / 下載失敗，請檢查來源"
     if isinstance(exc, httpx.TimeoutException):
         return "Download timed out / 下載逾時，請分拆檔案或調高逾時設定"

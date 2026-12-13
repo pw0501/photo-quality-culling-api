@@ -1,5 +1,6 @@
 name: Photo audit tests
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -24,3 +25,27 @@ jobs:
         run: |
           docker pull n8nio/n8n:stable
           docker run --rm --network none -e N8N_DIAGNOSTICS_ENABLED=false -v "$PWD/workflows:/fixtures:ro" n8nio/n8n:stable import:workflow --input=/fixtures/photo-review.json
+  stress:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'performance/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {photos: 50, memory: 1024}
+          - {photos: 100, memory: 1024}
+          - {photos: 500, memory: 2048}
+          - {photos: 1000, memory: 2048}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build offline test environment
+        run: |
+          docker run --rm -w /repo -v "$PWD:/repo" python:3.12-slim pip install --target /repo/.load-packages -r requirements.txt
+      - name: Run under a hard RAM limit with no swap
+        run: |
+          docker run --rm --network none --memory=${{ matrix.memory }}m --memory-swap=${{ matrix.memory }}m \
+            -e OPENBLAS_NUM_THREADS=1 -e PYTHONPATH=/repo/.load-packages:/repo -v "$PWD:/repo:ro" \
+            -w /repo python:3.12-slim python -u tests/stress_photos.py ${{ matrix.photos }} ${{ matrix.memory }}

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+
+from .memory import guard_decode
 from PIL import ExifTags, Image, ImageDraw, ImageFilter, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 100_000_000  # Prevent decompression bombs (~100MP max)
@@ -975,31 +977,43 @@ def analyze_image_bytes(
     include_thumbnail: bool = False,
 ) -> dict[str, Any] | tuple[dict[str, Any], str]:
     """Analyze a single image from raw bytes and return a flat, MCP-ready dictionary."""
-    file_size_bytes = len(image_bytes)
     with Image.open(io.BytesIO(image_bytes)) as raw_img:
         img_format = (raw_img.format or 'UNKNOWN').upper()
         exif_data, shutter_sec = _extract_exif(raw_img, config.include_gps)
-        img = ImageOps.exif_transpose(raw_img)
-        width, height = img.size
-        if 'A' in img.getbands() or 'transparency' in img.info:
-            rgba = img.convert('RGBA')
-            img = Image.alpha_composite(Image.new('RGBA', img.size, 'white'), rgba)
-        rgb_img = img.convert('RGB')
+        width, height = raw_img.size
+        if width * height > Image.MAX_IMAGE_PIXELS:
+            raise ValueError('Image exceeds 100 MP / 圖片超過一億像素')
+        if raw_img.getexif().get(274) in (5, 6, 7, 8):
+            width, height = height, width
+        # Draft BEFORE load, transpose or RGB conversion. Keep original dimensions for QA.
+        if img_format == 'JPEG':
+            ratio = max(raw_img.size) / 1024
+            if ratio >= 2:
+                raw_img.draft('RGB', tuple(max(1, round(n / ratio)) for n in raw_img.size))
+        guard_decode(raw_img.width * raw_img.height,
+                     width * height if raw_img.info.get('progressive') else 0)
+        raw_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        with ImageOps.exif_transpose(raw_img) as img:
+            if 'A' in img.getbands() or 'transparency' in img.info:
+                with img.convert('RGBA') as rgba:
+                    analysis_rgb = Image.new('RGB', rgba.size, 'white')
+                    analysis_rgb.paste(rgba, mask=rgba.getchannel('A'))
+            else:
+                analysis_rgb = img.convert('RGB')
 
-    megapixels = round((width * height) / 1_000_000.0, 2)
-    aspect_ratio = round(width / height, 3) if height else 0.0
-    if width > height:
-        orientation = 'landscape'
-    elif height > width:
-        orientation = 'portrait'
-    else:
-        orientation = 'square'
+    with analysis_rgb, analysis_rgb.convert('L') as gray:
+        return _score_photo(image_bytes, url, config, include_thumbnail, width, height,
+                            img_format, exif_data, shutter_sec, analysis_rgb, gray)
 
-    analysis_rgb = _resize_for_analysis(rgb_img, max_side=1024)
-    analysis_gray_img = analysis_rgb.convert('L')
+
+def _score_photo(image_bytes, url, config, include_thumbnail, width, height,
+                 img_format, exif_data, shutter_sec, analysis_rgb, analysis_gray_img):
+    file_size_bytes = len(image_bytes)
+    megapixels = round(width * height / 1_000_000, 2)
+    aspect_ratio = round(width / height, 3)
+    orientation = 'landscape' if width > height else 'portrait' if height > width else 'square'
     analysis_gray_arr = np.asarray(analysis_gray_img, dtype=np.uint8)
     analysis_rgb_arr = np.asarray(analysis_rgb, dtype=np.uint8)
-
     focus = _compute_saliency_and_focus(analysis_rgb_arr, analysis_gray_arr, config.blur_threshold)
     sharpness_score = focus['sharpnessScore']
     composition_score = focus['compositionScore']
@@ -1190,7 +1204,7 @@ def analyze_image_bytes(
     }
 
     if include_thumbnail:
-        return result, _make_thumbnail_data_uri(analysis_rgb, max_side=256, quality=72)
+        return result, _make_thumbnail_data_uri(analysis_rgb, max_side=192, quality=68)
     return result
 
 

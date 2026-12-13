@@ -10,6 +10,16 @@
             "description": "Click to upload one or more local photos (JPEG, PNG, WebP, TIFF, BMP) or a .zip folder of photos directly from your computer/phone. When files are uploaded here, built-in example images are automatically skipped.",
             "editor": "fileupload"
         },
+        "uploadStoreIds": {
+            "title": "Private upload stores (read only)",
+            "type": "array",
+            "editor": "resourcePicker",
+            "resourceType": "keyValueStore",
+            "resourcePermissions": [
+                "READ"
+            ],
+            "description": "For restricted Console uploads select the store ID between /key-value-stores/ and /records/ in each upload URL. Grants read access to the selected store for this run. No API token needed."
+        },
         "imageUrls": {
             "title": "Image URLs (Optional / For API & Workflows)",
             "type": "array",
@@ -124,8 +134,12 @@
         "datasetId": {
             "title": "Source product dataset ID",
             "type": "string",
-            "editor": "textfield",
-            "description": "An accessible Apify dataset with sku, optional variantId and imageUrls or imageUrl fields."
+            "editor": "resourcePicker",
+            "description": "An accessible Apify dataset with sku, optional variantId and imageUrls or imageUrl fields.",
+            "resourceType": "dataset",
+            "resourcePermissions": [
+                "READ"
+            ]
         },
         "generateReport": {
             "type": "boolean",

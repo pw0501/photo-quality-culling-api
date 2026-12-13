@@ -54,8 +54,11 @@ class Run:
             self.events.extend([charged_event_name] * len(items))
         return SimpleNamespace(charged_count=len(items) if charged_event_name else 0)
 
+    async def get_value(self, key):
+        return json.loads(json.dumps(self.store.get(key)))
+
     async def set_value(self, key, value, **kwargs):
-        self.store[key] = value
+        self.store[key] = json.loads(json.dumps(value))
 
     log = SimpleNamespace(info=lambda *args: None)
 
@@ -259,3 +262,112 @@ def test_upload_access_denied_is_redacted(monkeypatch):
     assert actor.rows[0]['url'] == 'test.zip'
     assert 'test-only-secret' not in str(actor.store) and url not in str(actor.store)
     assert not actor.events
+
+
+def test_recovery_reuses_completed_batch(monkeypatch, photos):
+    actor = Run({'uploadedFiles': ['https://test/batch.zip'], 'generateReport': False})
+    monkeypatch.setattr(main, 'Actor', actor)
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, 'w') as archive:
+        for i in range(12):
+            archive.writestr(f'{i}.jpg', photos[0])
+
+    async def download(*args, **kwargs):
+        return z.getvalue()
+
+    monkeypatch.setattr(main, '_download_bytes', download)
+    calls = []
+
+    class Stop(BaseException):
+        pass
+
+    def analyze(raw, name, *args):
+        if len(calls) == 10 and not getattr(actor, 'restarted', False):
+            raise Stop()
+        calls.append(name)
+        return dict(status='ok', sha256=main.hashlib.sha256(raw).hexdigest(),
+                    url=name, issues=[], overallScore=80, verdict='keep')
+
+    monkeypatch.setattr(main, 'analyze_image_bytes', analyze)
+    with pytest.raises(Stop):
+        asyncio.run(main.main())
+    assert actor.store['PROGRESS']['saved'] == 10
+    assert not actor.events and not actor.rows
+    actor.restarted = True
+    asyncio.run(main.main())
+    assert actor.store['SUMMARY']['restoredCount'] == 10
+    assert len(calls) == len(set(calls)) == len(actor.events) == 12
+    asyncio.run(main.main())
+    assert len(actor.rows) == len(actor.events) == 12
+
+
+def test_publish_resume_avoids_double_charge(monkeypatch, photos):
+    actor = Run({'imageUrls': ['https://test/a'] * 27 + ['https://test/bad'],
+                 'generateReport': False})
+    monkeypatch.setattr(main, 'Actor', actor)
+
+    async def download(client, url, **kwargs):
+        return photos[0] if url.endswith('a') else b'bad'
+
+    def analyze(raw, name, *args):
+        if raw == b'bad':
+            raise ValueError('bad')
+        return dict(status='ok', sha256=main.hashlib.sha256(raw).hexdigest(),
+                    url=name, issues=[], overallScore=80, verdict='keep')
+
+    monkeypatch.setattr(main, '_download_bytes', download)
+    monkeypatch.setattr(main, 'analyze_image_bytes', analyze)
+    save = actor.set_value
+
+    async def interrupt(key, value, **kwargs):
+        await save(key, value, **kwargs)
+        if key == 'PROGRESS' and value['published'] == 25:
+            raise RuntimeError('simulated shutdown')
+
+    actor.set_value = interrupt
+    with pytest.raises(RuntimeError, match='simulated shutdown'):
+        asyncio.run(main.main())
+    assert len(actor.events) == 25
+    actor.set_value = save
+    asyncio.run(main.main())
+    assert len(actor.events) == 27
+    assert len(actor.rows) == 28
+    assert actor.store['PROGRESS']['charged'] == 27
+    assert actor.store['SUMMARY']['errorCount'] == 1
+
+
+def test_unconfirmed_charge_blocks_replay(monkeypatch, photos):
+    actor = Run({'imageUrls': ['https://test/0']})
+    monkeypatch.setattr(main, 'Actor', actor)
+
+    async def download(*args, **kwargs):
+        return photos[0]
+
+    monkeypatch.setattr(main, '_download_bytes', download)
+    push = actor.push_data
+
+    async def uncertain(*args, **kwargs):
+        await push(*args, **kwargs)
+        raise RuntimeError('receipt lost')
+
+    actor.push_data = uncertain
+    with pytest.raises(RuntimeError, match='receipt lost'):
+        asyncio.run(main.main())
+    with pytest.raises(main.ProgressError, match='Unconfirmed'):
+        asyncio.run(main.main())
+    assert len(actor.events) == 1
+    actor.data['mode'] = 'strict'
+    with pytest.raises(main.ProgressError, match='Inputs changed'):
+        asyncio.run(main.main())
+
+
+def test_storage_permissions():
+    from src.download import validate_upload_selection
+    args = json.loads(Path('.actor/input_schema.json').read_text())['properties']
+    for name in ['uploadStoreIds', 'datasetId']:
+        assert args[name]['resourcePermissions'] == ['READ']
+        assert args[name]['editor'] == 'resourcePicker'
+    url = 'https://api.apify.com/v2/key-value-stores/Test1/records/photo.jpg'
+    validate_upload_selection({'uploadedFiles': [url], 'uploadStoreIds': ['Test1']})
+    with pytest.raises(ValueError, match='matching'):
+        validate_upload_selection({'productWorkbook': url, 'uploadStoreIds': ['Test2']})

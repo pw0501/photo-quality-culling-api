@@ -173,3 +173,32 @@ def test_thresholds():
     permissive = analyze_image_bytes(raw, 'relaxed', AuditConfig(
         min_exposure_score=0, max_noise=100, sharpness_min=1, min_white_pct=0, mode='ecommerce'))
     assert not {'low_exposure_score', 'high_noise', 'non_white_background'}.intersection(permissive['issues'])
+
+
+def test_jpeg_draft_before_decode_preserves_rotated_dimensions(monkeypatch):
+    from PIL import JpegImagePlugin
+    raw = io.BytesIO()
+    exif = Image.Exif()
+    exif[274] = 6
+    with Image.new('RGB', (6000, 4000), 'white') as img:
+        img.save(raw, 'JPEG', exif=exif)
+    sizes = []
+    original = JpegImagePlugin.JpegImageFile.load
+
+    def observe(self, *args, **kwargs):
+        sizes.append(self.size)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(JpegImagePlugin.JpegImageFile, 'load', observe)
+    row = analyze_image_bytes(raw.getvalue(), 'rotated.jpg', AuditConfig())
+    assert sizes and max(max(size) for size in sizes) <= 1500
+    assert (row['width'], row['height'], row['orientation']) == (4000, 6000, 'portrait')
+
+
+def test_memory_guard(monkeypatch):
+    import pytest
+    from src import memory
+    monkeypatch.setattr(memory, 'limit_mib', lambda: 1024)
+    monkeypatch.setattr(memory, 'resident_mib', lambda: 900)
+    with pytest.raises(ValueError, match='safe decode budget'):
+        memory.guard_decode(24_000_000)

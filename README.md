@@ -2,9 +2,9 @@
 
 Choose a main photo for each product variant, keep backup URLs, and flag images that need a second look. Send product rows, image URLs, uploaded files or a ZIP. Get an Apify Dataset, a JSON shortlist and an optional multilingual HTML report. Image analysis runs inside the Actor using Pillow and NumPy.
 
-## Try it · v1.3
+## Try it · v1.4
 
-Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.3` and the Console assigns a separate build number.
+Check `SUMMARY.releaseVersion` or `OUTPUT.releaseVersion` for the application release. The Actor definition uses `1.4` and the Console assigns a separate build number.
 
 Leave `imageUrls` set to `["example"]` to run four synthetic photos. Open **Image decisions** for per-photo scores or **Visual report** for previews. The sample incurs no image analysis events. The Actor ignores the example marker when you supply real images. Empty API input fails with a message.
 
@@ -65,12 +65,12 @@ Inputs are combined. Avoid sending the same image through multiple inputs. Each 
 
 1. Download the raw [workflow JSON](https://github.com/pw0501/photo-quality-culling-api/blob/main/workflows/photo-review.json) and choose **Import from File** in n8n.
 2. Replace the sample row with your own data or connect a feed returning the same fields. The manual workflow blocks the placeholder and accepts up to 50 photos per batch.
-3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.3. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
+3. In **Run Apify photo audit**, verify the Actor ID and that the default build contains v1.4. Select a Header Auth credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Keep credentials out of the JSON.
 4. Start with a small batch you are willing to pay for. The synchronous endpoint reads `OUTPUT`, a copy of `SUMMARY`. Partial and demo results stop the workflow. Download the CSV from the final node and review candidates before publishing. On timeout check the run in Apify before retrying to avoid duplicate charges.
 
 ## Interpret the checks
 
-In v1.3, a colored border is informational by default. The blue label has no penalty. Green indicates passed checks, amber marks items to review and red highlights focus, exposure or file errors. Quality scores retain a continuous resolution component. Listing rules never subtract points. A failed rule sends an otherwise eligible image to review. Check `complianceStatus`, `complianceIssues` and `qualityIssues` in each successful Dataset row.
+In v1.4, a colored border is informational by default. The blue label has no penalty. Green indicates passed checks, amber marks items to review and red highlights focus, exposure or file errors. Quality scores retain a continuous resolution component. Listing rules never subtract points. A failed rule sends an otherwise eligible image to review. Check `complianceStatus`, `complianceIssues` and `qualityIssues` in each successful Dataset row.
 
 The input form offers three independent switches. For a catalog requiring all three checks, include the following fields alongside your sources.
 
@@ -107,7 +107,16 @@ The optional report includes pages of 12, 24 or 48 cards with up to 1,000 embedd
 
 ## Upload troubleshooting
 
-Use the upload picker for private Apify files. The Actor uses the run token only for direct HTTPS Apify record uploads, including workbooks. If access is denied, check the storage permissions and reselect the file. Keep private images private. An all-error batch fails after saving diagnostics. Mixed batches can complete with errors. Check `errorCount`, `partial` and `analyzedCount`. Only successfully analyzed photos enter the verdict percentages. No analyses means N/A.
+Use the upload picker for private Apify files. Under Limited permissions, select the matching **Private upload stores (read only)** entry for each restricted upload. The ID is between `/key-value-stores/` and `/records/` in the upload URL. The [Apify storage picker](https://docs.apify.com/actors/development/permissions) grants read access to the selected store for this run. Use a dedicated store containing only the files you intend to analyze. No API token belongs in the input. The source dataset picker also requests read access only. The Actor uses the run token only for direct HTTPS Apify record uploads, including workbooks. If access is denied, check the storage permissions and reselect the file. Keep private images private. An all-error batch fails after saving diagnostics. Mixed batches can complete with errors. Check `errorCount`, `partial` and `analyzedCount`. Only successfully analyzed photos enter the verdict percentages. No analyses means N/A.
+
+## Large batches and recovery
+
+The JPEG decoder requests a reduced raster before pixel loading and orientation correction. Output dimensions and SHA-256 still describe the original image (dimensions account for orientation). The photographic score can shift slightly with the decoder. A memory check can skip exceptionally large images. Other codecs may need full decoding. Previews use a 192 px long edge. For large jobs, start with a single archive and set `maxConcurrency` to 1. Split large catalogs across ZIPs under the per-file limits. Allow enough time for every batch.
+
+- Check `PROGRESS` in the run's default key-value store. Every 10 processed rows the Actor saves provisional results and previews under `ANALYSIS-0000`, `ANALYSIS-0001`, etc. The progress record includes process RSS, the current archive's remaining count and estimated seconds. Estimates exclude future archives, global ranking and export. Treat checkpoint records as private. They can contain filenames, URLs, EXIF and previews.
+- For an interrupted analysis, resume the **same run** with its original input, storage and code. During analysis the Actor downloads sources again and checks saved file hashes before skipping completed work. Keep sources accessible and unchanged. Up to nine unsaved rows may need recomputation. A fresh run has independent storage and may charge again. A completed partial run caused by a budget limit is final.
+- After global ranking, the Actor publishes up to 25 rows per batch. Confirmed batches are skipped on recovery. If `PROGRESS.pending` remains set after termination, automatic recovery stops. Check Dataset rows and event receipts before any manual retry. Dataset writes and billing are separate from checkpoint updates, so exactly-once delivery cannot be guaranteed across network failures or separate runs.
+- Run `python -m pytest -q` for regression checks. The GitHub Actions load tests use 24 MP generated JPEGs, a local HTTP transport, simulated storage, real ZIP extraction and the HTML report. Their elapsed times include image generation and do not predict Apify costs.
 
 ## Limits and billing
 
