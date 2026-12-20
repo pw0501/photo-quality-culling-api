@@ -17,6 +17,9 @@ def test_report_navigation(tmp_path):
         pytest.skip("Chrome required for browser test")
     rows = [dict(url=f"https://example.org/p{i}.jpg", overallScore=i % 100,
                  verdict="review" if i == 124 else "keep") for i in range(125)]
+    rows[0].update(duplicateGroupId='group-A', sku='blue')
+    rows[24].update(duplicateGroupId='group-A', sku='green', url=rows[0]['url'])
+    rows[25].update(verdict='error')
     report = build_html_report(rows, {}, {r["url"]: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" for r in rows})
     script = """
     <script>
@@ -27,7 +30,13 @@ def test_report_navigation(tmp_path):
       verify(csvCell('a"b') === '"a""b"', 'csv quotes');
       const cards = get('cardGrid');
       verify(cards.children.length === 24, 'initial');
+      verify(document.querySelector('[data-filter="dup"] b').textContent === '2', 'similar photo count');
+      verify(get('selection').hidden, 'no initial selection');
+      cards.querySelector('.pick').click();
       get('forwardPage').click();
+      verify(!cards.children[1].querySelector('.pick'), 'error unavailable');
+      cards.querySelector('.pick').click();
+      verify(get('pickCount').textContent === '2', 'same URL distinct products');
       verify(cards.firstElementChild.dataset.index === '25', 'bottom next');
       get('backPage').click();
       verify(cards.firstElementChild.dataset.index === '1', 'bottom previous');
@@ -44,9 +53,30 @@ def test_report_navigation(tmp_path):
       verify(cards.children.length === 1, 'search');
       cards.querySelector('[data-lb-idx]').click();
       verify(get('lightboxCaption').textContent.includes('p124.jpg'), 'preview');
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:'p'}));
+      verify(get('lbPick').getAttribute('aria-pressed')==='true', 'keyboard pick');
       get('lbCloseBtn').click();
+      verify(cards.querySelector('.pick').getAttribute('aria-pressed')==='true', 'return from lightbox');
       document.querySelector('[data-filter="keep"]').click();
       verify(cards.children.length === 0, 'filter');
+      document.querySelector('[data-lang="zh-TW"]').click();
+      get('compareBtn').click();
+      const pairs = get('pairs');
+      verify(get('comparison').open && pairs.children.length===3, 'compare across filters');
+      verify(pairs.querySelector('.subbars').textContent.includes('銳利度'), 'comparison language');
+      pairs.querySelector('.pick').click();
+      verify(get('pickCount').textContent === '2', 'remove from picks');
+      get('closeComparison').click();
+      let csv, filename;
+      window.Blob = class { constructor(parts) { csv=parts[0]; } };
+      URL.createObjectURL = () => 'blob:fixture';
+      HTMLAnchorElement.prototype.click = function() { filename=this.download; };
+      get('exportPicks').click();
+      const lines = csv.split('\\n');
+      verify(filename==='photo-selection.csv' && lines.length===3, 'selected count');
+      verify(lines[1].includes('green') && lines[2].includes('p124.jpg') && !csv.includes('blue'), 'selected order');
+      get('exportCsvBtn').click();
+      verify(filename==='photo-quality-audit.csv' && csv.split('\\n').length===126, 'all rows unchanged');
       document.body.textContent='report-ok';
     } catch(e) {document.body.textContent='failed '+e.message;}
     </script>"""
@@ -123,11 +153,18 @@ def test_responsive_report(tmp_path):
         check(!pick('#langBar').open && pick('#langBar summary span').textContent==='日本語', 'language');
         d.body.dispatchEvent(new d.defaultView.KeyboardEvent('keydown',{key:'/',bubbles:true}));
         check(d.activeElement===pick('#searchInput'), 'search shortcut');
+        d.querySelectorAll('#cardGrid .pick')[0].click();
+        d.querySelectorAll('#cardGrid .pick')[1].click();
         for (const [w,h] of [[320,640],[390,844],[844,390],[768,1024],[1024,768],[1280,800],[2048,1152],[2560,1440]]) {
           frame.width = w; frame.height = h;
           void frame.offsetWidth;
           for (const lang of ['en','zh-TW','zh-CN','ja']) {
             pick('[data-lang="'+lang+'"]').click();
+            pick('#compareBtn').click();
+            for (const el of d.querySelectorAll('#selection,#comparison,#pairs article,#pairs .card-foot')) {
+              check(el.scrollWidth<=el.clientWidth+2, 'compare '+w+lang+' '+el.tagName);
+            }
+            pick('#closeComparison').click();
             const notice = pick('#reviewNotice');
             const keywords = {'en':'Back up','zh-TW':'備份','zh-CN':'备份','ja':'バックアップ'};
             check(notice.innerText.includes(keywords[lang]), 'warning '+lang);

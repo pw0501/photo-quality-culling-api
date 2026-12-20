@@ -15,45 +15,25 @@ def _badge_class(verdict: str) -> str:
         return 'badge-keep'
     if verdict == 'review':
         return 'badge-review'
+    if verdict == 'error':
+        return 'badge-error'
     return 'badge-reject'
-
-
-def _score_color(score: float | None) -> str:
-    if score is None:
-        return '#64748b'
-    if score >= 75:
-        return '#10b981'
-    if score >= 50:
-        return '#f59e0b'
-    return '#ef4444'
-
-
-def _score_gradient(score: float | None) -> str:
-    if score is None:
-        return 'linear-gradient(90deg,#475569,#64748b)'
-    if score >= 75:
-        return 'linear-gradient(90deg,#059669,#34d399)'
-    if score >= 50:
-        return 'linear-gradient(90deg,#d97706,#fbbf24)'
-    return 'linear-gradient(90deg,#dc2626,#f87171)'
 
 
 def _score_bar(key: str, label: str, val: float | None) -> str:
     if isinstance(val, (int, float)):
         pct = max(0.0, min(100.0, float(val)))
-        color = _score_color(pct)
-        grad = _score_gradient(pct)
+        color = 'var(--keep)' if pct >= 75 else ('var(--review)' if pct >= 50 else 'var(--reject)')
         txt = f'{pct:.0f}'
     else:
         pct = 0.0
-        color = '#475569'
-        grad = _score_gradient(None)
+        color = 'var(--muted)'
         txt = '—'
     return (
         f'<div class="subbar">'
         f'<div class="subbar-head"><span data-i18n="{key}">{html.escape(label)}</span>'
         f'<strong style="color:{color}">{txt}</strong></div>'
-        f'<div class="subbar-track"><div class="subbar-fill" style="width:{pct}%;background:{grad}"></div></div>'
+        f'<div class="subbar-track"><div class="subbar-fill" style="width:{pct}%;background:{color}"></div></div>'
         f'</div>'
     )
 
@@ -266,10 +246,11 @@ def build_html_report(
     partial_notice = ''
     if summary.get('partial'):
         partial_notice = '<p role="alert" style="color:#fbbf24">Partial run · 部分結果 · 部分结果 · 一部の結果 — see SUMMARY</p>'
-    kept = int(summary.get('keptCount', 0))
-    review = int(summary.get('reviewCount', 0))
-    rejected = int(summary.get('rejectedCount', 0))
-    dup_groups = int(summary.get('duplicateGroupsCount', 0))
+    kept, review, rejected = (
+        sum(it.get('verdict') == verdict for it in items)
+        for verdict in ('keep', 'review', 'reject')
+    )
+    duplicates = sum(bool(it.get('duplicateGroupId')) for it in items)
     avg_score = summary.get('averageOverallScore')
     avg_score_txt = f'{avg_score:.1f}' if isinstance(avg_score, (int, float)) else '—'
 
@@ -288,6 +269,11 @@ def build_html_report(
     cards_html: list[str] = []
     client_items: list[dict[str, Any]] = []
 
+    select_icon = (
+        '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" '
+        'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
+        '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/></svg>'
+    )
     for idx, item in enumerate(items, start=1):
         url = str(item.get('url', ''))
         safe_url = html.escape(url)
@@ -349,6 +335,9 @@ def build_html_report(
             )
         else:
             preview_html = '<div class="preview-wrap preview-empty" data-i18n="noPreview">No preview available</div>'
+        select_btn = '' if verdict == 'error' else (
+            f'<button class="pick" aria-pressed="false">{select_icon}<span data-i18n="pick"></span></button>'
+        )
         score_text = f'{score:.1f}' if isinstance(score, (int, float)) else '—'
         camera = html.escape(str(item.get('cameraModel') or ''))
         issues_list = [str(iss) for iss in (item.get('issues') or [])]
@@ -419,11 +408,12 @@ def build_html_report(
                   <span class="score">{score_text}<small>{html.escape(grade)}</small></span>
                 </div>
                 <div class="metadata"><span>{camera}</span><span>{res_badge}</span></div>
-                <div class="photo-alert"></div>
+                <div class="overview">{dup_badge}<span class="photo-alert"></span></div>
                 <div class="subbars">{subbars_html}</div>
                 <div class="card-foot">
                   <span class="badge {_badge_class(verdict)}" data-verdict-badge="{html.escape(verdict)}"></span>
                   <div class="foot-actions">
+                    {select_btn}
                     <button class="icon-btn copy-url" data-url="{safe_url}" aria-label="Copy" title="Copy"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 9h11v12H9z M15 6V3H4v13h2"/></svg></button>
                     <button class="inspect" aria-controls="stats-{idx}" aria-expanded="false"><span data-i18n="details"></span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
                   </div>
@@ -433,7 +423,7 @@ def build_html_report(
               <section class="analysis" hidden id="stats-{idx}">
                   <div class="photo-details"></div>
                   <div class="capture"><div class="spec">{exif_hud}</div>
-                  {dup_badge}{details}
+                  {details}
                   <div class="issues">{issues_html}</div></div>
                   {hist_html}{color_panel_html}{recs_html}
               </section>
@@ -507,7 +497,7 @@ def build_html_report(
                 'keep': kept,
                 'review': review,
                 'reject': rejected,
-                'dup': sum(1 for it in items if it.get('duplicateGroupId')),
+                'dup': duplicates,
             },
             'keepUrls': summary.get('keepUrls') or [],
             'items': client_items,
@@ -586,7 +576,7 @@ def build_html_report(
         <button data-filter="keep" style="--tone:var(--keep)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4q4-2 8 0t7 0v10q-3 2-7 0t-8 0"/></svg><span data-i18n="filterKeep"></span><b>{kept}</b></button>
         <button data-filter="review" style="--tone:var(--review)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"/></svg><span data-i18n="filterReview"></span><b>{review}</b></button>
         <button data-filter="reject" style="--tone:var(--reject)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5 5 19"/></svg><span data-i18n="filterReject"></span><b>{rejected}</b></button>
-        <button data-filter="dup" style="--tone:var(--dup)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h14v13H7zM3 8v13h14"/></svg><span data-i18n="filterDup"></span><b>{dup_groups}</b></button>
+        <button data-filter="dup" style="--tone:var(--dup)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h14v13H7zM3 8v13h14"/></svg><span data-i18n="filterDup"></span><b>{duplicates}</b></button>
         <button data-filter="error" style="--tone:var(--muted)" aria-pressed="false"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 1.8 20h20.4L12 3Zm0 6v4m0 3.5h.01"/></svg><span data-i18n="errorLabel"></span><b>{sum(i.get('verdict') == 'error' for i in items)}</b></button>
       </nav>
       <div class="tools">
@@ -631,14 +621,29 @@ def build_html_report(
       <span id="pageNumber"></span>
       <button id="forwardPage" aria-label="Next">›</button>
     </nav>
+    <aside id="selection" hidden>
+      <span role="status"><span data-i18n="chosen"></span> <b id="pickCount"></b></span>
+      <span data-i18n="temporary"></span>
+      <button id="compareBtn" data-i18n="compare"></button>
+      <button id="exportPicks" data-i18n="savePicks"></button>
+    </aside>
     <template id="cardSource">{card_source}</template>
   </div>
 
-  <div class="toast" id="toast">Copied!</div>
+  <dialog id="comparison" aria-labelledby="compareTitle">
+    <div class="compare-top">
+      <h2 id="compareTitle" data-i18n="compare"></h2>
+      <button id="closeComparison" autofocus data-i18n="done"></button>
+    </div>
+    <div id="pairs"></div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
 
   <div class="modal" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightboxCaption">
     <div class="lb-top">
       <span id="lightboxCaption"></span>
+      <button id="lbPick" class="pick" aria-pressed="false" aria-keyshortcuts="P">{select_icon}<span data-i18n="pick"></span></button>
       <button class="action-btn" id="lbCloseBtn">✕ ESC</button>
     </div>
     <div class="lb-stage">
@@ -662,11 +667,13 @@ def build_html_report(
         reviewTerms: "Applicable service terms govern warranties and liability, including the Apify Standard Actor Contract where it applies. Mandatory rights remain unchanged. See the Actor README for storage and removal instructions.",
         title: 'Photo review', wide: 'Side by side', inputLabel: 'Inputs', doneLabel: 'Analyzed', errorLabel: 'Errors', fitLabel: 'Fill', showStats: 'Analysis', details: 'Details', emptyLabel: 'No matching photos', small: 'Compact', medium: 'Standard', large: 'Large',
         batchGrade: 'GRADE', modeLabel: 'MODE', distTitle: 'Batch Quality Distribution',
-        btnCopyKeep: 'Copy keep list', btnExportCsv: 'Export CSV',
+        btnCopyKeep: 'Copy keep list', btnExportCsv: 'Export all CSV',
+        pick: 'Select', chosen: 'Selected', compare: 'Review picks', savePicks: 'Selected CSV',
+        done: 'Done', temporary: 'Export before closing or reloading.', copyUrl: 'Copy URL', copyFailed: 'Copy failed. Check clipboard permissions.',
         kpiTotal: 'Total Audited', kpiKeep: 'Keep candidate', kpiReview: 'Review', kpiReject: 'Reject (Cull)',
         kpiDup: 'Burst Clusters', kpiAvg: 'Avg Quality', dHashSub: '64-bit dHash',
-        filterAll: 'All', filterKeep: 'Keep', filterReview: 'Review', filterReject: 'Reject', filterDup: 'Burst groups',
-        searchPlaceholder: 'Search by filename, camera or issue', sortLabel: 'Sort by',
+        filterAll: 'All', filterKeep: 'Keep', filterReview: 'Review', filterReject: 'Reject', filterDup: 'Similar',
+        searchPlaceholder: 'Search filenames, SKUs or cameras', sortLabel: 'Sort by',
         sortOrig: 'Original Order', sortHigh: 'Highest Score', sortLow: 'Lowest Score',
         sortSharp: 'Sharpest First', sortExp: 'Best Exposure',
         noPreview: 'No preview available', noExif: 'No EXIF', histLabel: 'HISTOGRAM',
@@ -745,11 +752,13 @@ def build_html_report(
         reviewTerms: "保證及責任限制按適用服務條款（包括適用時的 Apify 標準合約）處理，不影響法定權利。資料保留及移除方法見 Actor 使用說明。",
         title: '相片篩選與分析', wide: '橫排', inputLabel: '輸入', doneLabel: '已分析', errorLabel: '讀取失敗', fitLabel: '填滿相框', showStats: '全部分析', details: '詳細分析', emptyLabel: '沒有符合條件的相片', small: '緊密', medium: '標準', large: '大圖',
         batchGrade: '總評級', modeLabel: '模式', distTitle: '批次質素分佈比例',
-        btnCopyKeep: '複製保留清單', btnExportCsv: '匯出 CSV',
+        btnCopyKeep: '複製保留清單', btnExportCsv: '匯出全部 CSV',
+        pick: '選取', chosen: '已選', compare: '比較已選', savePicks: '匯出已選 CSV',
+        done: '完成', temporary: '關閉或重新載入前，請先匯出。', copyUrl: '複製連結', copyFailed: '複製失敗，請檢查剪貼簿權限。',
         kpiTotal: '審核總數', kpiKeep: '建議保留', kpiReview: '待覆核', kpiReject: '淘汰 (篩走)',
         kpiDup: '連拍重複組', kpiAvg: '平均質素分', dHashSub: '64-bit 感知哈希',
-        filterAll: '全部', filterKeep: '保留', filterReview: '待覆核', filterReject: '淘汰', filterDup: '連拍組',
-        searchPlaceholder: '搜尋檔名、相機或問題', sortLabel: '排序方式',
+        filterAll: '全部', filterKeep: '保留', filterReview: '待覆核', filterReject: '淘汰', filterDup: '相似相片',
+        searchPlaceholder: '搜尋檔名、貨號、相機或問題', sortLabel: '排序方式',
         sortOrig: '原始順序', sortHigh: '最高分優先', sortLow: '最低分優先',
         sortSharp: '最銳利優先', sortExp: '最佳曝光優先',
         noPreview: '無預覽圖', noExif: '無 EXIF', histLabel: 'RGB 直方圖',
@@ -828,11 +837,13 @@ def build_html_report(
         reviewTerms: "保证及责任限制按适用服务条款（包括适用时的 Apify 标准合同）处理，不影响法定权利。数据保留及移除方法见 Actor 使用说明。",
         title: '照片筛选与分析', wide: '横排', inputLabel: '输入', doneLabel: '已分析', errorLabel: '读取失败', fitLabel: '填满相框', showStats: '全部分析', details: '详细分析', emptyLabel: '没有符合条件的照片', small: '紧凑', medium: '标准', large: '大图',
         batchGrade: '总评级', modeLabel: '模式', distTitle: '批次质量分布比例',
-        btnCopyKeep: '复制保留清单', btnExportCsv: '导出 CSV',
+        btnCopyKeep: '复制保留清单', btnExportCsv: '导出全部 CSV',
+        pick: '选择', chosen: '已选', compare: '比较已选', savePicks: '导出已选 CSV',
+        done: '完成', temporary: '关闭或刷新前，请先导出。', copyUrl: '复制链接', copyFailed: '复制失败，请检查剪贴板权限。',
         kpiTotal: '审核总数', kpiKeep: '建议保留', kpiReview: '待复核', kpiReject: '淘汰 (剔除)',
         kpiDup: '连拍重复组', kpiAvg: '平均质量分', dHashSub: '64-bit 感知哈希',
-        filterAll: '全部', filterKeep: '保留', filterReview: '待复核', filterReject: '淘汰', filterDup: '连拍组',
-        searchPlaceholder: '搜索文件名、相机或问题', sortLabel: '排序方式',
+        filterAll: '全部', filterKeep: '保留', filterReview: '待复核', filterReject: '淘汰', filterDup: '相似照片',
+        searchPlaceholder: '搜索文件名、货号、相机或问题', sortLabel: '排序方式',
         sortOrig: '原始顺序', sortHigh: '最高分优先', sortLow: '最低分优先',
         sortSharp: '最清晰优先', sortExp: '最佳曝光优先',
         noPreview: '无预览图', noExif: '无 EXIF', histLabel: 'RGB 直方图',
@@ -911,11 +922,13 @@ def build_html_report(
         reviewTerms: "保証と責任の範囲は、該当する場合の Apify 標準契約を含む適用規約に従います。法律上の権利は制限されません。保存と削除については Actor の説明をご覧ください。",
         title: '写真セレクト', wide: '横並び', inputLabel: '入力', doneLabel: '分析済み', errorLabel: 'エラー', fitLabel: '枠に合わせる', showStats: '全ての分析', details: '分析詳細', emptyLabel: '該当する写真はありません', small: '小', medium: '標準', large: '大',
         batchGrade: '総合評価', modeLabel: 'モード', distTitle: 'バッチ品質分布',
-        btnCopyKeep: '採用リストをコピー', btnExportCsv: 'CSV出力',
+        btnCopyKeep: '採用リストをコピー', btnExportCsv: '全件CSV出力',
+        pick: '選択', chosen: '選択中', compare: '選択を比較', savePicks: '選択分のCSV',
+        done: '完了', temporary: '閉じる前や再読み込み前に書き出してください。', copyUrl: 'URLをコピー', copyFailed: 'コピーできません。権限を確認してください。',
         kpiTotal: '監査枚数', kpiKeep: '採用候補', kpiReview: '要確認', kpiReject: '不採用 (除外)',
-        kpiDup: '連写グループ', kpiAvg: '平均スコア', dHashSub: '64-bit dHash',
-        filterAll: 'すべて', filterKeep: '採用', filterReview: '要確認', filterReject: '不採用', filterDup: '連写グループ',
-        searchPlaceholder: 'ファイル名・カメラ・問題を検索', sortLabel: '並び替え',
+        kpiDup: '類似写真', kpiAvg: '平均スコア', dHashSub: '64-bit dHash',
+        filterAll: 'すべて', filterKeep: '採用', filterReview: '要確認', filterReject: '不採用', filterDup: '類似写真',
+        searchPlaceholder: 'ファイル名、SKU、カメラで検索', sortLabel: '並び替え',
         sortOrig: '元の順', sortHigh: '高スコア順', sortLow: '低スコア順',
         sortSharp: 'シャープ順', sortExp: '適正露出順',
         noPreview: 'プレビューなし', noExif: 'EXIFなし', histLabel: 'RGBヒストグラム',
@@ -1078,6 +1091,13 @@ def build_html_report(
         }});
       }});
       renderDiagnostics();
+      grid.querySelectorAll('.card').forEach(card => {{
+        const i = Number(card.dataset.index) - 1;
+        updatePick(card.querySelector('.pick'), i);
+        const copy = card.querySelector('.copy-url');
+        copy.title = t.copyUrl;
+        copy.setAttribute('aria-label', t.copyUrl);
+      }});
     }}
 
     const grid = document.getElementById('cardGrid');
@@ -1188,7 +1208,7 @@ def build_html_report(
     document.addEventListener('click', dismissMenus);
     document.addEventListener('focusin', dismissMenus);
     document.addEventListener('keydown', e => {{
-      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || wrap.inert) return;
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || wrap.inert || comparison.open) return;
       if (e.key === 'Escape') {{
         menus.forEach(menu => {{
           if (menu.open) {{
@@ -1226,28 +1246,24 @@ def build_html_report(
       refreshVisibility();
     }});
 
+    async function copyText(text, message) {{
+      try {{
+        await navigator.clipboard.writeText(text);
+        showToast(message);
+      }} catch (_) {{
+        showToast(I18N[currentLang].copyFailed);
+      }}
+    }}
     source.querySelectorAll('.copy-hex').forEach(el => {{
-      el.addEventListener('click', (e) => {{
-        e.stopPropagation();
-        navigator.clipboard?.writeText(el.dataset.hex || '');
-        showToast(`${{el.dataset.hex}}`);
-      }});
+      el.onclick = () => copyText(el.dataset.hex, el.dataset.hex);
     }});
-
     source.querySelectorAll('.copy-url').forEach(el => {{
-      el.addEventListener('click', (e) => {{
-        e.stopPropagation();
-        navigator.clipboard?.writeText(el.dataset.url || '');
-        showToast();
-      }});
+      el.onclick = () => copyText(el.dataset.url);
     }});
-
-    document.getElementById('copyKeepBtn').addEventListener('click', () => {{
-      const text = REPORT_DATA.items.filter(it => it.verdict === 'keep').map(it => it.url).join('\\n');
-      if (!text) return showToast(I18N[currentLang].emptyLabel);
-      navigator.clipboard?.writeText(text);
-      showToast();
-    }});
+    const keepList = REPORT_DATA.items.filter(it => it.verdict === 'keep').map(it => it.url);
+    const copyKeep = document.getElementById('copyKeepBtn');
+    copyKeep.disabled = !keepList.length;
+    copyKeep.onclick = () => copyText(keepList.join('\\n'));
 
     function csvCell(value) {{
       let text = String(Array.isArray(value) ? value.join('|') : value ?? '');
@@ -1255,18 +1271,23 @@ def build_html_report(
       return '"' + text.replaceAll('"','""') + '"';
     }}
 
-    document.getElementById('exportCsvBtn').addEventListener('click', () => {{
+    function exportCsv(items, filename) {{
       const cols = ['sku','variantId','productRank','productFillPct','subjectAreaPct','subjectBoxPct','isExactDuplicate','sha256','url','verdict','overallScore','qualityGrade','sharpnessScore','exposureScore','colorHarmony','kelvinEstimate','duplicateGroupId','isBestInGroup','photographyWarnings','frameHighlightPct','frameShadowPct','tiltDegrees','rotationCorrectionDeg','tiltConfidence','thirdsDistancePct','headroomPct','globalExposureScore'];
       const rows = [cols.join(',')];
-      REPORT_DATA.items.forEach(it => {{
+      items.forEach(it => {{
         rows.push(cols.map(k => csvCell(it[k])).join(','));
       }});
       const blob = new Blob([rows.join('\\n')], {{ type: 'text/csv;charset=utf-8;' }});
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'photo-quality-audit.csv';
+      a.download = filename;
       a.click();
-    }});
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }}
+    const exportAll = document.getElementById('exportCsvBtn');
+    exportAll.disabled = !cards.length;
+    exportAll.onclick = () => exportCsv(REPORT_DATA.items, 'photo-quality-audit.csv');
+    {Path(__file__).with_name('selection.js').read_text(encoding='utf8')}
 
     // Darkroom Lightbox with keyboard navigation
     const modal = document.getElementById('lightbox');
@@ -1278,6 +1299,8 @@ def build_html_report(
       const cur = REPORT_DATA.items[i];
       if (!cur || !photo(i)) return;
       lbIndex = i;
+      lbPick.hidden = cur.verdict === 'error';
+      updatePick(lbPick, i);
       modalImg.src = photo(i);
       modalCap.textContent = `#${{i + 1}} ${{cur.shortName}} — ${{cur.overallScore ?? '—'}}/100 (${{cur.qualityGrade || '—'}})`;
       const exifParts = [cur.cameraModel, cur.lensModel, cur.focalLengthMm ? cur.focalLengthMm + 'mm' : null, cur.fNumber ? 'f/' + cur.fNumber : null, cur.shutterSpeed, cur.iso ? 'ISO ' + cur.iso : null].filter(Boolean);
@@ -1328,6 +1351,7 @@ def build_html_report(
     document.addEventListener('keydown', (e) => {{
       if (!modal.classList.contains('open')) return;
       if (e.key === 'Escape') closeLightbox();
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && (e.key === 'p' || e.key === 'P')) lbPick.click();
       if (e.key === 'ArrowLeft') stepLightbox(-1);
       if (e.key === 'ArrowRight') stepLightbox(1);
     }});
