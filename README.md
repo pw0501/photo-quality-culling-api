@@ -148,6 +148,10 @@ Near duplicates use a 64-bit grayscale dHash plus color checks within each SKU a
 
 Open the standalone report and select a status count to filter the contact sheet. Photos fit their frames by default. Use Fill to crop the grid temporarily, or open a photo for an uncropped view. Choose compact, standard or large tiles. Expand Details on one photo or Analysis on the toolbar to compare all visible photos. Preview long edges are capped at 640 px for the first 60 entries, 384 px through entry 180 and 192 px thereafter to limit report memory. The original files are unchanged.
 
+**Make a manual shortlist.** Select photos on their cards or press `P` in the full preview. Use the arrow keys to move between previews. Picks stay selected across pages, filters and sorting. Open **Review picks** to compare scores and toggle choices. Deselected photos stay visible in the comparison until you press **Done**, so you can restore them.
+
+**Export before closing or reloading.** The report only keeps picks in memory. **Selected CSV** saves the selected rows in selection order, including picks hidden by filters. **Export all CSV** saves the full report in input order. **Copy keep list** uses the automated verdicts. Your choices do not change the verdicts, source files or Apify dataset.
+
 The optional report includes pages of 12, 24 or 48 cards with up to 1,000 embedded previews per run, color analysis, editing suggestions and English, Traditional Chinese, Simplified Chinese and Japanese controls. Search and sorting cover all pages. The standalone file still includes the entire batch. Set `generateReport: false` to skip thumbnails and HTML. The report link is only available for runs that generate it. GPS extraction is off unless `includeGps` is true. Treat output URLs, previews and EXIF as private.
 
 ## Upload troubleshooting
